@@ -1,313 +1,118 @@
 <div align="center">
-  <img src="assets/icon/icon.png" alt="Enormeer ytm-rs app icon" width="96">
-  <h1>Enormeer ytm-rs</h1>
-  <p><strong>YouTube Music in a fast, native app, now on Android too.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player: the same app on your phone and your desktop.</p>
-
+  <img src="docs/readme/android/logo.svg" alt="Enormeer logo" width="124">
+  <h1>Enormeer</h1>
+  <p>A fast, native YouTube Music player built for Android phones, tablets, smart TVs, and car screens.</p>
   <p>
-    <a href="https://github.com/Zyd93/enormeer-ytm-rs/releases/latest"><img src="https://img.shields.io/github/v/release/Zyd93/enormeer-ytm-rs?include_prereleases&style=flat-square&color=ff4e45" alt="Latest release"></a>
-    <img src="https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-333?style=flat-square" alt="License: GPL-3.0"></a>
+    <a href="https://github.com/Zyd93/enormeer-ytm-rs/releases/latest">
+      <img src="docs/readme/android/download-btn.svg" alt="Download Enormeer APK" width="330">
+    </a>
   </p>
-
   <p>
-    <a href="https://github.com/Zyd93/enormeer-ytm-rs/releases/latest">Download for Android</a> ·
-    <a href="android/README.md">Android notes</a> ·
-    <a href="#features">Features</a> ·
-    <a href="#installation">Installation</a> ·
-    <a href="#building-from-source">Build from source</a> ·
-    <a href="https://github.com/Zyd93/enormeer-ytm-rs/issues">Issues</a>
+    <a href="https://zyd93.github.io/enormeer-ytm-rs/">Website</a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/Zyd93/enormeer-ytm-rs/releases">Releases</a>
+    &nbsp;·&nbsp;
+    <a href="LICENSE">GPL-3.0 License</a>
   </p>
 </div>
 
-> [!NOTE]
-> **Enormeer ytm-rs is based on [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice** (GPL-3.0), and adds an Android version of the same app. The desktop sections below describe ytm-rs as it is: for its desktop downloads and support, see the original project. For the Android app, download the APK from [this repo's releases](https://github.com/Zyd93/enormeer-ytm-rs/releases/latest), see [android/README.md](android/README.md) for what's different and how to build it, and report problems [here](https://github.com/Zyd93/enormeer-ytm-rs/issues).
-
 <p align="center">
-  <img src="docs/readme/android/hero.jpg" alt="Enormeer ytm-rs on Android showing Explore in dark mode, Now playing for Espresso by Sabrina Carpenter, and synced lyrics across three edge-to-edge phone screens" width="100%">
+  <img src="docs/readme/android/hero.jpg" alt="Enormeer on Android: Home, Now Playing, and synced lyrics" width="100%">
 </p>
 
-## Why ytm-rs
+## Table of Contents
 
-Most YouTube Music desktop apps are the website running in a hidden browser. ytm-rs draws everything itself, so it starts quickly, stays light and leaves your memory for everything else.
-
-| | ytm-rs | YouTube Music in Chrome | Pear Desktop |
-| --- | --- | --- | --- |
-| Memory with a song playing | **~130 MB** | 496 MB | 638 MB |
-| Windows download | **11 MB** | – | 107 MB |
-| Installed size | **36 MB** | – | 397 MB |
-| Runs a web browser inside | No | Yes | Yes |
-
-<sub>Memory with a song playing on the same Windows 11 PC: ytm-rs 0.3.0, Chrome 155 with one tab and Pear Desktop 3.12.0. Sizes: ytm-rs 0.3.0 and Pear Desktop 3.12.0.</sub>
-
-## Table of contents
-
-- [Why ytm-rs](#why-ytm-rs)
 - [Features](#features)
 - [Screenshots](#screenshots)
+- [Every Screen](#every-screen)
 - [Installation](#installation)
-- [Usage](#usage)
-- [Building from source](#building-from-source)
-- [Notes](#notes)
-- [Contributing](#contributing)
-- [License](#license)
+- [In-App Updates](#in-app-updates)
 - [Acknowledgements](#acknowledgements)
-- [Star History](#star-history)
+- [License](#license)
+
+---
 
 ## Features
 
-**Listening**
-- **Your music feed:** Listen again, Quick picks, your mixes (My Supermix, Discover Mix and more) and mood filters, refreshed each time you open a page.
-- **Explore and search:** new releases, charts, and search across songs, albums, artists and playlists.
-- **Your library:** liked songs, saved albums and playlists, history and uploads. Upload your own songs from the Uploads tab or by dropping files on the window. Edit your own playlists, with a picture of your own as the cover. Turn on podcasts to see shows and episodes too.
-- **Song lists:** drag songs to reorder the queue and your own playlists, or drop them on a playlist in the sidebar to add them. A find box narrows any list to the songs that match.
-- **Playback:** queue, song radio, shuffle and Smart shuffle (songs like the one playing mixed in), repeat, autoplay, gapless playback, and crossfade that starts where a song's music ends, with the next track prefetched for instant skips. A-B repeat from a seek bar's right-click menu, a sleep timer, and Skip silence at the end of a song.
-- **Sound:** volume normalization, a 10-band equalizer with presets, playback speed that keeps the pitch (or lets it go with the speed, like a record), and transpose.
-- **Play on:** this computer's speakers or headphones, or AirPlay speakers on your network.
-- **Sound quality:** songs play in Opus at about 256 kbps with YouTube Premium, the best stream YouTube offers, and Opus at about 130 kbps without it.
-- **Songs, not music videos:** an official music video plays as its album recording, without the intros and skits, or switch to the video itself in Now playing.
-- **Skip non-music parts:** jumps over talking, skits and sponsor breaks in music videos, as marked by SponsorBlock.
-- **Recognize song** (experimental): the headphones button in the search box finds the song playing in another app.
-- **Explicit songs:** marked with an E. Turn on Hide explicit songs to leave them out of lists, search, the queue and autoplay, and optionally use YouTube's Restricted Mode as well.
-- **Downloads:** save any song as a tagged `.m4a` with cover art: YouTube's own AAC file, not re-encoded, at the best quality your account gets, with its lyrics inside (timed as LRC where the source has them). Albums and playlists can each go in their own folder, and a playlist kept downloaded downloads the songs added to it later too. Saved songs are marked in lists, listed in Library › Downloads and play offline.
+- **Native Rust Performance:** Built directly in Rust and OpenGL ES 3 for instant launches, smooth 120 Hz scrolling, low battery draw, and fast image caching — no heavy browser shell.
+- **Built for Every Android Screen:**
+  - **Phones:** Edge-to-edge layout under translucent system bars, swipeable mini-player, touch-first transport controls, and Picture-in-Picture for music videos.
+  - **Tablets & Foldables:** Responsive collapsible sidebar rail and side-by-side artwork paired with lyrics or the Up next queue in landscape.
+  - **Android TV & Google TV:** 10-foot interface with high-contrast D-pad focus rings, overscan-safe margins, smooth card scrolling, and a native Leanback launcher banner.
+  - **Car Screens & Android Auto:** Browse **Up next**, **Downloads**, and **On this phone** directly from Android Auto, plus an ultra-wide layout for Android head units.
+- **Word-by-Word Synced Lyrics & Floating Bubble:** Karaoke-style synced lyrics powered by Better Lyrics, Apple Music-style syllables, and LRCLIB, with automatic romanization and translations plus a draggable floating lyrics bubble that stays visible over other apps.
+- **High-Fidelity Audio & DSP:** Up to 256 kbps Premium streaming, a 10-band equalizer with built-in presets, loudness normalization, gapless playback, crossfade, silence skipping, playback speed control, sleep timer, and smart mobile-data quality & Wi-Fi-only download controls.
+- **Offline Downloads & Local Music (`Library › On this phone`):** Download playlists, albums, and liked songs directly into shared `Music/ytm-rs`, and scan or browse local **MP3, M4A/AAC, FLAC, Ogg Vorbis, and WAV** tracks already stored on your device grouped by **Songs**, **Albums**, or **Artists**.
+- **Mix Radio, Listen Together & Discovery:**
+  - **Mix Radio:** Select two or more tracks anywhere in Home or playlists to blend their radios into one mixed station.
+  - **Listen Together:** Host or join synchronized Jam rooms with friends using `ytm-rs://jam/…` or share links.
+  - **Recognize Song:** Identify music playing around you through your microphone from the top bar, app shortcut, notification action, or Quick Settings tile.
+  - **Spotify Transfer:** Import Spotify playlists straight into your YouTube Music library.
+- **30 Built-In Themes & Animated Backdrops:** Switch between light mode, dark mode, Material-inspired palettes, glowing lyric themes, and real-time Kawarp album-art shaders.
+- **System Integration:** Lock-screen & Bluetooth/watch media controls, home-screen player widget, launcher shortcuts, Android Share sheet & YouTube link opening, and automatic headphone/car disconnect resume.
 
-**Lyrics and looks**
-- **Karaoke lyrics:** word-by-word lyrics drawn the way the Better Lyrics extension draws them, from every Better Lyrics source, with automatic fallback, romanization, translations and per-song timing offsets.
-- **Animated background:** the album art drifts and pulses with the music behind everything. Go full-screen, or hide the lyrics to see just the artwork. A visualizer can move along the bottom of Now playing.
-- **30 themes:** 27 rebuilt from the [Better Lyrics community themes](https://github.com/better-lyrics/themes), such as Apple Music, Spicy, Spinning Record, reCover and Material 3, plus the app's own ytm-rs and Classic looks and Fluent, in the style of Windows 11. Each one restyles the whole app, in light or dark mode, with real frosted glass where the theme has it. Use any bundled or installed font.
-- **Your colours:** the accent can follow the theme or your system, or be any colour you pick. A `theme.conf` file can set every colour in the app, for tools like wallust and pywal to write. Zoom makes everything bigger or smaller.
-
-**Together and across services**
-- **Listen together:** start a jam, share the code or link, and up to 16 people hear the same song at the same moment. The host decides whether guests can add songs or control playback.
-- **Transfer from Spotify:** bring playlists and Liked Songs over to YouTube Music in the background. ytm-rs asks you when it isn't sure about a match and picks up where it left off if interrupted.
-- **Last.fm, ListenBrainz and Discord:** scrobbling and Rich Presence.
-
-**Desktop**
-- System media controls with a seekable timeline, taskbar thumbnail buttons, close to tray (Wayland too) with a setting for a click on the tray icon to play or pause (Windows and macOS), song notifications while the window is in the background, a choice of page to open on, a collapsible sidebar and screen-reader-accessible controls.
-- The app draws its own title bar on Windows, so the window is one surface, and on Linux desktops that draw none. On Windows 11, Mica or Acrylic can show behind the window.
-- **Your language:** the interface comes in 21 languages, and song titles, shelves and charts can follow your language and country.
-- **Touch screens:** swipe to scroll pages and lyrics, and swipe the player bar up to open Now playing.
-- **Mini player:** shrink the window to a small strip with the song and controls (Ctrl+M), or try the experimental pill that sits in a corner and opens on hover.
-  On Wayland, turn on Settings › Mini player › Keep on top on Wayland for the pin to keep the window above others (it opens through XWayland).
-- **System-wide media shortcuts:** play/pause, next, previous, volume and Recognize song work while another app is in front or the window is in the tray. Change them in Settings › Keyboard shortcuts.
-- **Network:** your system's proxy or one of your own (HTTP, HTTPS or SOCKS5), and, signed in, a Backup stream for when YouTube stops songs on a VPN, both in Settings › Advanced.
-- Automatic updates in the background for both the installed and portable versions, with release notes when an update is ready. Pick the Nightly channel for builds of the newest changes.
+---
 
 ## Screenshots
 
 <p align="center">
-  <img src="docs/readme/android/showcase.jpg" alt="Android features: Light mode on Explore, expanding search bar with live suggestions above the keyboard, Up next queue, and inline Now playing Sleep timer menu" width="100%">
+  <img src="docs/readme/android/phone-showcase.jpg" alt="Enormeer phone showcase: Light mode Explore, instant search, Up next queue, and Sleep timer" width="100%">
 </p>
 
-<p align="center">
-  <img src="docs/readme/v2/themes-grid.jpg" alt="Six of the 30 themes in Now playing: ytm-rs, Apple Music, Material 3, Spicy, Spinning Record and reCover, each with synced lyrics" width="100%">
-</p>
+---
+
+## Every Screen
 
 <p align="center">
-  <img src="docs/readme/v2/features.jpg" alt="Light mode on the Home page, Listen together, the 10-band equalizer, the mini player, and the Last.fm and Discord connections in Settings" width="100%">
+  <img src="docs/readme/android/devices-showcase.jpg" alt="Enormeer across Android tablets, Android TV, and car displays" width="100%">
 </p>
+
+- **Tablets & Foldables:** Automatically switches to the side rail when wide enough and pairs large album art with synced lyrics or your Up next queue in landscape.
+- **Android TV & Google TV:** Re-scaled typography and spacing for couch distance, D-pad auto-scroll & bright focus rings on every card, button, and queue row, and a 320×180 Leanback banner on the TV home screen.
+- **Car Screens & Android Auto:** Full Android Auto media browsing alongside landscape navigation and controls tuned for ultra-wide dashboard head units.
+
+---
 
 ## Installation
 
-The Android app is on [this repo's latest release](https://github.com/Zyd93/enormeer-ytm-rs/releases/latest). Desktop downloads are on [ytm-rs's latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Once installed, ytm-rs keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
+Enormeer runs on **Android 8.0 (Oreo) or newer**.
 
-Update checks use GitHub's API, which allows 60 requests an hour without a token, shared by everyone on your IP address. Behind a busy VPN, proxy or shared network, that can run out. If Settings says GitHub is limiting update checks, create a [personal access token](https://github.com/settings/personal-access-tokens/new) (it needs no permissions; public repositories only) and set it as the `YTM_GITHUB_TOKEN` environment variable. ytm-rs sends it only to `api.github.com`.
+### Phones & Tablets
 
-ytm-rs collects nothing about you; see [Privacy](PRIVACY.md) for every service it talks to and why.
+1. Tap the **Download Enormeer APK** button at the top of this page (or grab the latest `.apk` from [Releases](https://github.com/Zyd93/enormeer-ytm-rs/releases/latest)).
+2. Open the downloaded file on your device and allow installs from your browser or file manager if Android prompts you.
+3. On first launch, allow notifications so playback controls stay active on your lock screen and in the shade, and exclude Enormeer from battery optimization if prompted.
 
-<details open>
-<summary><b>Android</b></summary>
+### Android TV / Google TV
 
-Download `enormeer-ytm-rs-<version>.apk` from this repo's [releases](https://github.com/Zyd93/enormeer-ytm-rs/releases) on your phone (Android 8 or newer) and open it; allow installing from that source when Android asks. On first start, allow notifications: the player controls show there while the app is in the background. It plays music already on your phone (Library › On this phone), adapts edge-to-edge to system bars and the on-screen keyboard, and offers a mobile-first bottom navigation bar, expanding top search, swipe-to-skip mini-player, touch scrubber, and persistent Now playing tabs. From 1.0.1 on, it tells you when a new version is out, with Download or Not now. Tested in the Android emulator. See [android/README.md](android/README.md) for what works differently on a phone.
+1. Download the same universal APK onto your TV using a browser/downloader app, send it over ADB (`adb install -r enormeer-ytm-rs.apk`), or transfer via USB.
+2. Enormeer registers its launcher banner under TV Apps and is ready for D-pad navigation right away.
 
-</details>
+### Android Auto & Car Screens
 
-<details>
-<summary><b>Windows</b></summary>
+1. **Android Auto:** Once Enormeer is installed on your phone, enable **Unknown sources** in Android Auto developer settings if needed; Enormeer then appears in your car's media switcher with **Up next**, **Downloads**, and **On this phone**.
+2. **Android Car Head Units:** Install the APK directly on your head unit just like a tablet to run Enormeer fullscreen on wide automotive displays.
 
-Download `ytm-rs-setup-<version>.exe` and run it. Most PCs (Intel or AMD) need this one. The `-arm64` files are only for Windows on ARM PCs, such as Snapdragon laptops, and won't run on any other PC. It installs for the current user without administrator access, and adds a Start menu shortcut and an uninstall entry in Windows Settings.
+---
 
-</details>
+## In-App Updates
 
-<details>
-<summary><b>macOS</b></summary>
+Enormeer checks [Releases](https://github.com/Zyd93/enormeer-ytm-rs/releases/latest) automatically in the background and also lets you check manually under **Settings › Updates**. When an update is ready, you can watch download progress inline and install it with one tap — and if you ever move between builds signed with different keys, Enormeer automatically backs up your settings and history to `Download/enormeer-ytm-rs-backup.zip` and offers to restore them.
 
-Download `ytm-rs-setup-<version>-macos-aarch64.dmg` (Apple silicon) or `-macos-x86_64.dmg` (Intel), open it, and drag **ytm-rs** to Applications. Requires macOS 11 or later.
-
-The app isn't notarized, so the first time, right-click it and pick **Open**, or run:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/ytm-rs.app
-```
-
-Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS yet; type the code on the **Listen together** page instead.
-
-</details>
-
-<details>
-<summary><b>Linux</b></summary>
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/grapedjuice/ytm-rs/main/linux/install.sh | sh
-```
-
-This installs ytm-rs for your user (no root) in `~/.local/lib/ytm-rs`, with a `ytm-rs` command and an app menu entry. If WebKitGTK, other required libraries or desktop-file-utils (which lets the browser open jam links in the app) are missing, it installs them too (that step asks for your password). You can also download `ytm-rs-<version>-linux-x86_64.tar.gz`, extract it and run `./install.sh`.
-
-On Debian, Ubuntu and their derivatives you can instead download `ytm-rs_<version>_amd64.deb` and open it, or run `sudo apt install ./ytm-rs_<version>_amd64.deb`. It doesn't update itself: when a new version is out, the app says so and links to the new `.deb`, which installs over the old one. To uninstall it, run `sudo apt remove ytm-rs`.
-
-On Arch Linux and its derivatives you can instead download `ytm-rs-<version>-1-x86_64.pkg.tar.zst` and run `sudo pacman -U ./ytm-rs-<version>-1-x86_64.pkg.tar.zst`, which also installs the libraries it needs. It doesn't update itself either: when a new version is out, the app says so and links to the new package, which installs over the old one the same way. To uninstall it, run `sudo pacman -R ytm-rs`.
-
-On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `ytm-rs-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1 and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
-
-Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
-
-</details>
-
-<details>
-<summary><b>Portable</b></summary>
-
-Every platform has a portable download that keeps its settings in a `data` folder beside the app and updates itself in place.
-
-| Platform | File | How to run |
-| --- | --- | --- |
-| Windows | `ytm-rs-portable-<version>.zip`, or `-arm64.zip` only on a Windows on ARM PC | Unzip anywhere and run `ytm-rs.exe`. It stays portable while `portable.txt` is beside it. |
-| macOS | `ytm-rs-portable-<version>-macos-aarch64.zip` or `-macos-x86_64.zip` | Unzip, run `xattr -dr com.apple.quarantine` on the folder, then open `ytm-rs.app`. Without that step macOS runs it from a read-only copy and it uses the normal data location. |
-| Linux | `ytm-rs-portable-<version>-linux-x86_64.tar.gz` | Extract anywhere and run `./ytm-rs`. |
-
-Sign-ins are still kept by the system (Credential Manager, Keychain or your keyring), so on another computer you sign in again. Opening jam links needs the installed app; in the portable one, type the code on the **Listen together** page.
-
-</details>
-
-## Usage
-
-| To… | Do this |
-| --- | --- |
-| **Sign in** | **Settings › Account › Sign in with Google.** Unlocks your feed, library, likes and history. Browsing and search work without it. If your account has more than one YouTube channel, pick one there too. |
-| **Listen together** | Click **Listen together** in the sidebar, start a jam and share the code or link. Songs guests add play next, marked with who added them, up to 5 waiting per guest. |
-| **Transfer from Spotify** | **Settings › Connections › Transfer from Spotify**, then sign in to Spotify to pick a playlist or Liked Songs, or paste a public playlist link without signing in. Matches ytm-rs isn't sure about come to you for review before it creates a private playlist. |
-| **Upload music** | **Library › Uploads › Upload music**, or drop MP3, M4A, FLAC, OGG or WMA files on the window. Title, artist, album and cover come from the file's tags. |
-| **Download songs** | Open a song's menu and click **Download**. Files go to `Music\ytm-rs`; change this, the lyrics saved in the file and per-album or per-playlist folders in **Settings › Downloads**. |
-| **Scrobble to Last.fm** | **Settings › Connections**, click **Connect** next to Last.fm, then allow ytm-rs in your browser. Songs scrobble after half their length or four minutes. |
-| **Send listens to ListenBrainz** | Copy your user token from [listenbrainz.org/settings](https://listenbrainz.org/settings/), then in **Settings › Connections** paste it under ListenBrainz and click **Connect**. Songs count after half their length or four minutes. |
-| **Change the theme** | **Settings › Themes**, click a theme card. Mode switches between light and dark, and Accent colour sets the highlight colour. |
-| **Shape the sound** | **Settings › Equalizer** has the equalizer, **Settings › Sound** volume normalization and where the music plays, and **Settings › Playback** crossfade, gapless playback and the speed. |
-| **Tune the lyrics** | **Settings › Lyrics** sets the source order, translation language and timing offsets. |
-
-## Building from source
-
-You need the [Rust toolchain](https://rustup.rs/).
-
-```sh
-git clone https://github.com/grapedjuice/ytm-rs.git
-cd ytm-rs
-```
-
-<details>
-<summary><b>Windows</b></summary>
-
-Install the MSVC C++ build tools, then:
-
-```powershell
-cargo build --release
-```
-
-The app is at `target\release\ytm-rs.exe`.
-
-</details>
-
-<details>
-<summary><b>Linux</b> (Debian/Ubuntu package names)</summary>
-
-```sh
-sudo apt install build-essential pkg-config libssl-dev libasound2-dev libgtk-3-dev \
-  libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
-cargo build --release
-```
-
-The app is at `target/release/ytm-rs`.
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-Install the Xcode command line tools (`xcode-select --install`), then build and wrap it in an app bundle:
-
-```sh
-cargo build --release
-sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release
-```
-
-The app is at `target/release/ytm-rs.app`.
-
-</details>
-
-### Listen together relay
-
-The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-rs](https://github.com/cloudflare/workers-rs)). You don't need it to build or run the app, which connects to the hosted relay. To run it locally, start `npx wrangler dev --local` in `server/` and launch the app with `YTM_JAM_SERVER=ws://127.0.0.1:8787`.
-
-## Notes
-
-- The interface and audio playback are native. Google and Spotify sign-in and lyrics verification open temporary system webview windows (WebView2 on Windows).
-- Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, Musixmatch, LRCLib and others), so availability depends on the track. Translations come from the lyrics when included, otherwise from Unison or Google Translate; machine translations and romanization can be rough.
-- The first song after launch can take about 5 seconds to start while the app prepares YouTube's player. After that, songs start instantly.
-- Premium-only and age-restricted songs play through your signed-in account. With YouTube Premium they play natively; without it, age-restricted songs fall back to `yt-dlp`, which uses Node.js. If Node.js isn't installed, ytm-rs downloads it once (about 35 MB) the first time it's needed.
-- No audio goes through the Listen together relay. It only passes along what's playing and where; every listener streams the song from YouTube Music themselves.
-- Themes are native translations of CSS themes, so some details differ from the originals. Fonts that can't be redistributed (SF Pro, Spotify's) are replaced with the closest open fonts.
-- ytm-rs is an unofficial client. Changes to YouTube Music or third-party services can affect playback, sign-in or lyrics.
-
-## Contributing
-
-Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/ytm-rs/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/ytm-rs/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to ytm-rs](CONTRIBUTING.md) for how. So are translations: see [Translating ytm-rs](TRANSLATING.md).
-
-## License
-
-Enormeer ytm-rs is licensed under [GPL-3.0](LICENSE), as is [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice, which it's based on.
+---
 
 ## Acknowledgements
 
-- [egui](https://github.com/emilk/egui) for the interface, [rodio](https://github.com/RustAudio/rodio) and Symphonia for audio.
-- Browsing, search and your library come straight from YouTube Music's own web API, the one music.youtube.com uses.
-- Signed-in stream URLs are decoded with yt-dlp's [EJS](https://github.com/yt-dlp/ejs) solver running in QuickJS.
-- Listen together runs on a small relay built with [workers-rs](https://github.com/cloudflare/workers-rs) on Cloudflare Durable Objects.
-- The animated background is based on Kawarp from [Better Lyrics](https://github.com/better-lyrics), and the theme presets are adapted from the Better Lyrics theme store, with credit to each theme's creators.
-- Recognize song fingerprints audio with code from [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
-- Fonts: Inter, DM Sans, Google Sans Flex, Figtree and Instrument Sans (SIL OFL 1.1). Icons: Lucide.
+- **[ytm-rs](https://github.com/grapedjuice/ytm-rs)** by **grapedjuice** — the original open-source Rust YouTube Music client, streaming engine, theme system, and Jam backend that Enormeer is based on.
+- **[egui](https://github.com/emilk/egui) / eframe** — immediate-mode GPU UI rendering via OpenGL ES 3.
+- **[rodio](https://github.com/RustAudio/rodio) & [Symphonia](https://github.com/pdeljanov/Symphonia)** — pure-Rust audio decoding, EQ, crossfade, normalization, and gapless playback.
+- **[rquickjs](https://github.com/DelSkayn/rquickjs)** — embedded QuickJS runtime powering stream deciphering in pure native code.
+- **[Better Lyrics](https://better-lyrics.boidu.dev/) & [LRCLIB](https://lrclib.net/)** — word-by-word synced lyrics, translations, and romanization sources.
+- **[SongRec](https://github.com/marin-m/SongRec)** — open Shazam-compatible audio fingerprinting behind **Recognize song**.
+- **[Lucide](https://lucide.dev/), Inter & Noto Sans** — clean vector iconography and multi-script typography.
 
-## Star History
+---
 
-<a href="https://www.star-history.com/?repos=grapedjuice%2Fytm-rs&type=date&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&legend=bottom-right" />
- </picture>
-</a>
+## License
 
-## Contributors
-
-Thanks to everyone who has sent code, features and fixes to ytm-rs.
-
-<p>
-  <a href="https://github.com/grapedjuice"><img src="https://github.com/grapedjuice.png?size=96" width="48" height="48" alt="grapedjuice" title="grapedjuice" /></a>
-  <a href="https://github.com/Sukooo"><img src="https://github.com/Sukooo.png?size=96" width="48" height="48" alt="Sukooo" title="Sukooo" /></a>
-  <a href="https://github.com/Pelotrio"><img src="https://github.com/Pelotrio.png?size=96" width="48" height="48" alt="Pelotrio" title="Pelotrio" /></a>
-  <a href="https://github.com/Ninso112"><img src="https://github.com/Ninso112.png?size=96" width="48" height="48" alt="Ninso112" title="Ninso112" /></a>
-  <a href="https://github.com/vaultboee"><img src="https://github.com/vaultboee.png?size=96" width="48" height="48" alt="vaultboee" title="vaultboee" /></a>
-  <a href="https://github.com/PTKDrake"><img src="https://github.com/PTKDrake.png?size=96" width="48" height="48" alt="PTKDrake" title="PTKDrake" /></a>
-  <a href="https://github.com/jasdeep-dhillon"><img src="https://github.com/jasdeep-dhillon.png?size=96" width="48" height="48" alt="jasdeep-dhillon" title="jasdeep-dhillon" /></a>
-  <a href="https://github.com/eldezaki"><img src="https://github.com/eldezaki.png?size=96" width="48" height="48" alt="eldezaki" title="eldezaki" /></a>
-  <a href="https://github.com/DaJokni"><img src="https://github.com/DaJokni.png?size=96" width="48" height="48" alt="DaJokni" title="DaJokni" /></a>
-  <a href="https://github.com/munitkala"><img src="https://github.com/munitkala.png?size=96" width="48" height="48" alt="munitkala" title="munitkala" /></a>
-  <a href="https://github.com/akrameh"><img src="https://github.com/akrameh.png?size=96" width="48" height="48" alt="akrameh" title="akrameh" /></a>
-  <a href="https://github.com/badwatt"><img src="https://github.com/badwatt.png?size=96" width="48" height="48" alt="badwatt" title="badwatt" /></a>
-  <a href="https://github.com/faruktinaz"><img src="https://github.com/faruktinaz.png?size=96" width="48" height="48" alt="faruktinaz" title="faruktinaz" /></a>
-  <a href="https://github.com/JoaoMarcosSampaio"><img src="https://github.com/JoaoMarcosSampaio.png?size=96" width="48" height="48" alt="JoaoMarcosSampaio" title="JoaoMarcosSampaio" /></a>
-  <a href="https://github.com/LoserDenji"><img src="https://github.com/LoserDenji.png?size=96" width="48" height="48" alt="LoserDenji" title="LoserDenji" /></a>
-  <a href="https://github.com/mkasjanowicz"><img src="https://github.com/mkasjanowicz.png?size=96" width="48" height="48" alt="mkasjanowicz" title="mkasjanowicz" /></a>
-  <a href="https://github.com/vshlapakov"><img src="https://github.com/vshlapakov.png?size=96" width="48" height="48" alt="vshlapakov" title="vshlapakov" /></a>
-  <a href="https://github.com/vipu18"><img src="https://github.com/vipu18.png?size=96" width="48" height="48" alt="vipu18" title="vipu18" /></a>
-  <a href="https://github.com/kevdevrev"><img src="https://github.com/kevdevrev.png?size=96" width="48" height="48" alt="kevdevrev" title="kevdevrev" /></a>
-</p>
-
-See everyone on the [contributors page](https://github.com/grapedjuice/ytm-rs/graphs/contributors).
+Enormeer is free software licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) for full details. Based on [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice.

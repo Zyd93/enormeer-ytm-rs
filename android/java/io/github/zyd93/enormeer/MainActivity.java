@@ -238,6 +238,8 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        // Closed by the person (swiped from Recents), not Android making room: quit.
+        if (isFinishing() && !isChangingConfigurations()) Bridge.closedByUser();
         if (current == this) current = null;
         super.onDestroy();
     }

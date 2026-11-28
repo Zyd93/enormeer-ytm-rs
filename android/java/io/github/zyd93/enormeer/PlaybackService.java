@@ -490,7 +490,8 @@ public class PlaybackService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Swiped out of recents: the app (and its audio engine) is gone with it.
+        // Swiped out of Recents: the app quits (and its audio engine with it).
+        Bridge.closedByUser();
         stopSelf();
         super.onTaskRemoved(rootIntent);
     }

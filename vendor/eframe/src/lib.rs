@@ -624,4 +624,7 @@ pub mod ytm_android {
 
     pub static TICK_MS: AtomicU64 = AtomicU64::new(500);
     pub static URGENT: AtomicBool = AtomicBool::new(false);
+    /// The app quits: with no window, the logic pass saves and ends the event loop (a
+    /// close request alone waits for a window event that never comes).
+    pub static QUIT: AtomicBool = AtomicBool::new(false);
 }

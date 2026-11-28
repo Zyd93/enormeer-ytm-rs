@@ -257,13 +257,39 @@ public final class Bridge {
         UI.post(() -> a.moveTaskToBack(true));
     }
 
+    /** The app is quitting (Quit, or closed from Recents): it ends its process itself
+     *  once it has saved (android_main), or this does after a few seconds. */
+    static volatile boolean quitting;
+
     public static void quit(Object passed) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
         UI.post(() -> {
-            PlaybackService.stop(a);
-            a.finishAndRemoveTask();
+            quitting = true;
+            Context c = PlaybackService.app != null ? PlaybackService.app : MainActivity.current;
+            if (c != null) PlaybackService.stop(c);
+            Activity a = MainActivity.current;
+            if (a != null) a.finishAndRemoveTask();
+            UI.postDelayed(Bridge::endProcess, 5000);
         });
+    }
+
+    /**
+     * Swiped away from Recents: the app quits, as with the notification's Quit (Android
+     * may keep the process; half a running app would keep playing with dead controls).
+     */
+    static void closedByUser() {
+        if (quitting) return;
+        quitting = true;
+        if (ready) nativeTray(2);
+        UI.postDelayed(Bridge::endProcess, ready ? 5000 : 0);
+    }
+
+    static void endProcess() {
+        Context c = PlaybackService.app;
+        if (c != null) {
+            ((android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancelAll();
+            if (PlaybackService.session != null) PlaybackService.session.release();
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     public static void showKeyboard(Object passed) {

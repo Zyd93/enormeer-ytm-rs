@@ -510,10 +510,9 @@ impl WinitApp for GlowWinitApp<'_> {
             profiling::function_scope!();
 
             running.integration.egui_ctx.on_exit();
-            running.integration.save(
-                running.app.as_mut(),
-                Some(&running.glutin.borrow().window(ViewportId::ROOT)),
-            );
+            // ytm-rs: Android may have no window then (quitting in the background).
+            let window = running.glutin.borrow().window_opt(ViewportId::ROOT);
+            running.integration.save(running.app.as_mut(), window.as_deref());
             running.app.on_exit(Some(running.painter.borrow().gl()));
             running.painter.borrow_mut().destroy();
         }
@@ -575,11 +574,14 @@ impl WinitApp for GlowWinitApp<'_> {
             ..Default::default()
         };
         let _ = running.integration.update_logic_only(running.app.as_mut(), raw_input);
-        Ok(if running.integration.should_close() {
-            EventResult::CloseRequested
-        } else {
-            EventResult::Wait
-        })
+        let quit = running.integration.should_close()
+            || crate::ytm_android::QUIT.load(std::sync::atomic::Ordering::Relaxed);
+        if quit {
+            // ytm-rs: saved, then the loop ends (android_main then ends the process).
+            self.save_and_destroy();
+            return Ok(EventResult::Exit);
+        }
+        Ok(EventResult::Wait)
     }
 
     fn device_event(

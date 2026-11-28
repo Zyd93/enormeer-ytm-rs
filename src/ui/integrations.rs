@@ -413,9 +413,14 @@ impl App {
     /// Close the app for real, even with "Close to tray" on.
     pub(super) fn quit(&mut self, ctx: &egui::Context) {
         self.exiting = true;
-        // Android: ending the activity ends the app (eframe saves on the way out).
+        // Android: the activity and the playback service go; eframe saves and ends (also
+        // with no window, in the background), then android_main ends the process.
         #[cfg(target_os = "android")]
-        crate::android::quit();
+        {
+            eframe::ytm_android::QUIT.store(true, std::sync::atomic::Ordering::Relaxed);
+            crate::android::wake_now();
+            crate::android::quit();
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 

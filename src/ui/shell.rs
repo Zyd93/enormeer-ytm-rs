@@ -380,6 +380,28 @@ fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> 
     }
 }
 
+/// Draw Enormeer's open-E play emblem centred at `c` with outer disc `radius`.
+fn brand_emblem(ui: &Ui, c: Pos2, radius: f32) {
+    let p = ui.painter();
+    p.circle_filled(c, radius, theme::RED);
+    let inner_r = radius * 0.61;
+    p.circle_filled(c, inner_r, Color32::from_black_alpha(64));
+    let stroke_w = (radius * 0.11).max(1.3);
+    let arc_pts: Vec<Pos2> = (0..=28)
+        .map(|i| {
+            let deg = 44.0 + (316.0 - 44.0) * (i as f32 / 28.0);
+            let a = deg.to_radians();
+            c + vec2(a.cos(), a.sin()) * inner_r
+        })
+        .collect();
+    p.add(egui::Shape::line(arc_pts, egui::Stroke::new(stroke_w, Color32::WHITE)));
+    p.line_segment(
+        [c + vec2(-inner_r, 0.0), c + vec2(-inner_r * 0.45, 0.0)],
+        egui::Stroke::new(stroke_w, Color32::WHITE),
+    );
+    widgets::play_triangle(ui, c + vec2(radius * 0.05, 0.0), radius * 0.30, Color32::WHITE);
+}
+
 /// One layout for both states, so collapsing animates: the panel narrows while icons
 /// and covers keep their column (24 pt from the left) and the labels fade and clip.
 pub fn sidebar(app: &mut App, ui: &mut Ui) {
@@ -414,13 +436,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
         ui.multiply_opacity(a);
         let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 16.0, theme::RED);
-        ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
-        widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
+        brand_emblem(ui, r.center(), 15.0);
         ui.add_space(8.0);
         let logo = app.look().app.top_bar.clone();
-        let text_r = if logo.logo_text.is_empty() {
-            ui.label(egui::RichText::new("Music").font(theme::bold(22.0)).color(theme::text())).rect
+        let text_r = if logo.logo_text.is_empty() || logo.logo_text.eq_ignore_ascii_case("music") {
+            ui.label(egui::RichText::new(crate::APP_NAME).font(theme::bold(21.0)).color(theme::text())).rect
         } else {
             logo_name(ui, &logo, app.accent_color())
         };
@@ -678,7 +698,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
             if a > 0.0 {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
-                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("ytm-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
+                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("{} {v}", crate::APP_NAME), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
             }
             if resp.clicked() && available {
                 app.notes_dialog = Some(super::notes::NotesDialog { version: v.clone(), ready: true });
@@ -1130,13 +1150,11 @@ fn phone_top_bar(app: &mut App, ui: &mut Ui) {
             }
         } else {
             let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 13.0, theme::RED);
-            ui.painter().circle_stroke(r.center(), 7.8, egui::Stroke::new(1.4, Color32::WHITE));
-            widgets::play_triangle(ui, r.center() + vec2(0.4, 0.0), 3.8, Color32::WHITE);
-            ui.add_space(4.0);
+            brand_emblem(ui, r.center(), 13.0);
+            ui.add_space(5.0);
             let logo = app.look().app.top_bar.clone();
-            let text_r = if logo.logo_text.is_empty() {
-                ui.label(egui::RichText::new("Music").font(theme::bold(20.0)).color(theme::text())).rect
+            let text_r = if logo.logo_text.is_empty() || logo.logo_text.eq_ignore_ascii_case("music") {
+                ui.label(egui::RichText::new(crate::APP_NAME).font(theme::bold(20.0)).color(theme::text())).rect
             } else {
                 logo_name(ui, &logo, app.accent_color())
             };

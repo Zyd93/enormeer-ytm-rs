@@ -39,7 +39,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
-        android:label="Enormeer ytm-rs"
+        android:label="Enormeer"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
         android:roundIcon="@mipmap/ic_launcher"
@@ -131,7 +131,7 @@
         </service>
 
         <!-- Home-screen widget. -->
-        <receiver android:name=".PlayerWidget" android:exported="true" android:label="Enormeer ytm-rs">
+        <receiver android:name=".PlayerWidget" android:exported="true" android:label="Enormeer">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -80,7 +80,7 @@ final class Backup {
         p.edit().putBoolean("offered_restore", true).apply();
         new AlertDialog.Builder(a)
             .setTitle("Restore your data?")
-            .setMessage("Updating from an older Enormeer ytm-rs that had to be removed? Pick " + NAME + " in Download to bring back your sign-in, settings and downloads.")
+            .setMessage("Updating from an older Enormeer that had to be removed? Pick " + NAME + " in Download to bring back your sign-in, settings and downloads.")
             .setPositiveButton("Restore", (d, w) -> a.startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"), PICK))
             .setNegativeButton("Start fresh", null)

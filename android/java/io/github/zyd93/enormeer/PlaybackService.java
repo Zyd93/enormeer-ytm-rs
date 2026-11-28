@@ -252,7 +252,7 @@ public class PlaybackService extends Service {
         boolean playing = state == 2;
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         b.setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(title.isEmpty() ? "Enormeer ytm-rs" : title)
+            .setContentTitle(title.isEmpty() ? "Enormeer" : title)
             .setContentText(artist)
             .setSubText(album.isEmpty() ? null : album)
             .setLargeIcon(art)

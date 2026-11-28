@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Enormeer logo">
+  <defs>
+    <linearGradient id="enormeer-red" x1="12%" y1="10%" x2="88%" y2="90%">
+      <stop offset="0%" stop-color="#FF1E42"/>
+      <stop offset="55%" stop-color="#E60029"/>
+      <stop offset="100%" stop-color="#B80020"/>
+    </linearGradient>
+    <linearGradient id="enormeer-core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E050B" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.34"/>
+    </linearGradient>
+  </defs>
+  <!-- Main YouTube Music inspired crimson disc -->
+  <circle cx="256" cy="256" r="236" fill="url(#enormeer-red)"/>
+  <!-- Subtle inner soundstage well -->
+  <circle cx="256" cy="256" r="144" fill="url(#enormeer-core)"/>
+  <!-- Open circular acoustic ring + center stem forming a subtle E -->
+  <path d="M 359.58 356.03 A 144.00 144.00 0 1 1 359.58 155.97" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
+  <line x1="112" y1="256" x2="176" y2="256" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
+  <!-- Centered geometric play triangle -->
+  <path d="M 218 190 C 218 181 227 175 235 180 L 352 246 C 360 250.5 360 261.5 352 266 L 235 332 C 227 337 218 331 218 322 Z" fill="#FFFFFF"/>
+</svg>

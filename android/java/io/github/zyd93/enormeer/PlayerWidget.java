@@ -25,7 +25,7 @@ public class PlayerWidget extends AppWidgetProvider {
         if (ids.length == 0) return;
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
         String title = PlaybackService.title;
-        v.setTextViewText(R.id.widget_title, title == null || title.isEmpty() ? "Enormeer ytm-rs" : title);
+        v.setTextViewText(R.id.widget_title, title == null || title.isEmpty() ? "Enormeer" : title);
         v.setTextViewText(R.id.widget_artist, PlaybackService.artist == null ? "" : PlaybackService.artist);
         if (PlaybackService.art != null) v.setImageViewBitmap(R.id.widget_art, PlaybackService.art);
         else v.setImageViewResource(R.id.widget_art, R.mipmap.ic_launcher);

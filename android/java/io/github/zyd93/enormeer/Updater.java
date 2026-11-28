@@ -147,7 +147,7 @@ public class Updater extends JobService {
         }
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
         b.setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Enormeer ytm-rs " + version + " is out")
+            .setContentTitle("Enormeer " + version + " is out")
             .setContentText("Update in the app, or stay on " + installedVersion(c) + ".")
             .setAutoCancel(true)
             .setContentIntent(openUpdates(c))
@@ -171,7 +171,7 @@ public class Updater extends JobService {
                 if (apk == null) return;
                 DownloadManager dm = (DownloadManager) c.getSystemService(DOWNLOAD_SERVICE);
                 long id = dm.enqueue(new DownloadManager.Request(Uri.parse(apk))
-                    .setTitle("Enormeer ytm-rs " + version)
+                    .setTitle("Enormeer " + version)
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "enormeer-ytm-rs-" + version + ".apk"));

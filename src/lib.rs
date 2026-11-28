@@ -73,7 +73,7 @@ mod ytmapi;
 use std::sync::{Arc, OnceLock};
 
 /// The app's name, as the window, the tray, the media controls and Android show it.
-pub const APP_NAME: &str = "Enormeer ytm-rs";
+pub const APP_NAME: &str = "Enormeer";
 
 use crossbeam_channel::unbounded;
 

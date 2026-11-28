@@ -76,6 +76,13 @@ offers to restore it on first start.
 | Keep awake | Foreground playback service with wake and Wi-Fi locks, audio focus (calls pause it), pause when headphones are unplugged |
 | Battery | Asks to be left out of battery optimization on first start (Settings › General can ask again). The playback service stays in the foreground while paused, so battery saver, Doze and phone makers' battery managers leave the app alone |
 | Only YouTube Music and its own downloads | Also Library › On this phone: every song already on the phone (MP3, M4A/AAC, FLAC, Ogg Vorbis, WAV), played offline from its file |
+| Links | YouTube and YouTube Music links (and "Share to Enormeer") open in the app; song menus Share through Android's share sheet |
+| Shortcuts | Long-press the icon: Search, Liked songs, Recognize song, On this phone. A Quick Settings tile recognizes the song playing around you |
+| Mobile data | Normal quality on mobile data unless allowed; downloads (Liked songs kept downloaded too) wait for Wi-Fi |
+| Headphones | Music paused by unplugging headphones or leaving the car resumes when they come back (within half an hour) |
+| Widget, floating lyrics | A home-screen player widget; the line being sung in a bubble over other apps |
+| Car, TV, tablet | Android Auto (Up next, Downloads, On this phone); Android TV launcher, 10-foot scale and D-pad; tablets get the desktop layout |
+| Mix radio | Pick two or more songs: one station from their radios, in turns (desktop too) |
 | Mini player | Picture-in-picture. Home while a music video plays opens it too |
 | Global hotkeys | Media keys through the media session. App shortcuts still work with a hardware keyboard |
 | File dialogs (rfd) | Android's document and folder pickers |

@@ -133,6 +133,13 @@ public class Updater extends JobService {
         return PendingIntent.getBroadcast(c, what.hashCode(), i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    /** The app's own Updates page (Settings › About): Download, a progress bar, then Install. */
+    static PendingIntent openUpdates(Context c) {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("ytm-rs://app/updates"), c, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(c, 9, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
     static void notifyNew(Context c, String version) {
         NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
@@ -141,9 +148,10 @@ public class Updater extends JobService {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
         b.setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Enormeer ytm-rs " + version + " is out")
-            .setContentText("Download it now, or stay on " + installedVersion(c) + ".")
+            .setContentText("Update in the app, or stay on " + installedVersion(c) + ".")
             .setAutoCancel(true)
-            .addAction(new Notification.Action.Builder(android.R.drawable.stat_sys_download, "Download", action(c, DOWNLOAD)).build())
+            .setContentIntent(openUpdates(c))
+            .addAction(new Notification.Action.Builder(android.R.drawable.stat_sys_download, "Update", openUpdates(c)).build())
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Not now", action(c, SKIP)).build());
         nm.notify(NOTIFICATION, b.build());
     }

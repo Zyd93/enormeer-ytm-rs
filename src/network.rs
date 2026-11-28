@@ -13,6 +13,7 @@ pub fn metered() -> bool {
     METERED.load(Ordering::Relaxed)
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn set_metered(on: bool) {
     if METERED.swap(on, Ordering::Relaxed) != on {
         log::info!("network: {}", if on { "mobile data (metered)" } else { "Wi-Fi (unmetered)" });

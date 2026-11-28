@@ -112,6 +112,8 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <receiver android:name=".Installer" android:exported="false" />
+
         <receiver android:name=".Updater$Actions" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />

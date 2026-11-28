@@ -540,6 +540,7 @@ settings-wifi-only-downloads = Download on Wi-Fi only
 settings-wifi-only-downloads-desc = Downloads, including Liked songs kept downloaded, wait until the phone is on Wi-Fi.
 settings-auto-resume = Resume when headphones connect
 settings-auto-resume-desc = Music paused by unplugging headphones or leaving the car plays again when they come back, within half an hour.
+settings-update-install = Install
 settings-battery-exempt = Keep playing on battery saver
 settings-battery-exempt-on = Android leaves the app out of battery optimization, so music keeps playing with battery saver on and the screen off. Some phones have their own battery manager too: check the app's settings page.
 settings-battery-exempt-off = Android may pause or close the app to save battery. Allow it to run in the background so the music keeps playing.

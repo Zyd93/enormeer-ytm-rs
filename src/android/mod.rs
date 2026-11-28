@@ -329,6 +329,30 @@ pub fn set_auto_resume(on: bool) {
     call_void("setAutoResume", &[if on { "1" } else { "0" }]);
 }
 
+/// The installed APK's version name (`1.0.2`).
+pub fn version_name() -> Option<String> {
+    call_string("versionName")
+}
+
+/// Hands a downloaded APK to Android's installer (Bridge.installApk).
+pub fn install_apk(path: &std::path::Path) {
+    call_void("installApk", &[&path.to_string_lossy()]);
+}
+
+static INSTALL_FAILED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Why the last install didn't replace the app, once.
+pub fn take_install_failure() -> Option<String> {
+    INSTALL_FAILED.lock().unwrap().take()
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeInstallFailed(mut env: JNIEnv, _: JClass, why: JString) {
+    let why: String = env.get_string(&why).map(Into::into).unwrap_or_default();
+    *INSTALL_FAILED.lock().unwrap() = Some(why);
+    wake();
+}
+
 /// Whether Android leaves the app out of battery optimization (it keeps playing with
 /// battery saver on and in Doze).
 pub fn battery_exempt() -> bool {

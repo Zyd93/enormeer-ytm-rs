@@ -3493,10 +3493,9 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     let state = app.updater.as_ref().map(|u| u.state());
     let installed = super::updatable();
     let (mut check, mut restart, mut channel) = (false, false, None);
-    // Android: a new APK comes from the releases page, not from the app replacing itself.
-    if cfg!(target_os = "android") {
-        return;
-    }
+    // Android: Download, then Install, in here (ReVanced Manager's way).
+    let android = cfg!(target_os = "android");
+    let (mut download, mut install) = (false, false);
     settings_section(ui, tr!("settings-updates"), None, None, |ui| {
         use crate::update::State;
         let status = if !installed {
@@ -3526,7 +3525,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         // A Flatpak gets whichever version Flatpak gives it: there's no channel to pick.
-        if !crate::update::flatpak() {
+        if !crate::update::flatpak() && !android {
             let desc = tr!("extra-channel-release-desc");
             setting_row(ui, tr!("settings-update-channel"), Some(desc), |ui| {
                 ui.add_enabled_ui(installed, |ui| {
@@ -3549,6 +3548,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 return;
             }
             match &state {
+                Some(State::Ready { .. }) if android => install = pill(ui, tr!("settings-update-install"), Some(icon::SPARKLES), true).clicked(),
+                Some(State::Available { .. }) if android => download = pill(ui, tr!("settings-download"), Some(icon::DOWNLOAD), true).clicked(),
                 Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::SPARKLES), true).clicked(),
                 // A Flatpak has nothing to download: Flatpak updates it.
                 Some(State::Available { url, .. }) if !crate::update::flatpak() => {
@@ -3562,6 +3563,11 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 _ => check = pill(ui, tr!("settings-check-now"), None, false).clicked(),
             }
         });
+        // The download's progress, as a bar.
+        if let Some(State::Downloading { percent, .. }) = &state {
+            ui.add(egui::ProgressBar::new(*percent as f32 / 100.0).show_percentage().desired_height(8.0));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
         // The other kind of Linux install, still there beside this one.
         if let Some((kind, cmd)) = crate::update::other_copy() {
             divider(ui);
@@ -3608,6 +3614,16 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     if restart {
         app.restart_to_update(ui.ctx());
     }
+    #[cfg(target_os = "android")]
+    if let Some(u) = &app.updater {
+        if download {
+            u.download();
+        }
+        if install {
+            u.install(false);
+        }
+    }
+    let _ = (download, install);
 }
 
 /// Settings › Keyboard shortcuts.

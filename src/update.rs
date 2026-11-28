@@ -102,6 +102,9 @@ pub struct Updater {
     downloads: Arc<Mutex<Option<Option<u64>>>>,
     /// The nightly channel, rather than stable.
     nightly: Arc<AtomicBool>,
+    /// Android: the newer release's APK (the GitHub asset), until it's downloaded.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    apk: Arc<Mutex<Option<serde_json::Value>>>,
 }
 
 /// What a nightly's version has between the base version and its build number.
@@ -115,6 +118,11 @@ pub fn build_version() -> String {
 }
 
 pub fn current_version() -> String {
+    // Android: the installed APK's version (its manifest's versionName).
+    #[cfg(target_os = "android")]
+    if let Some(v) = crate::android::version_name() {
+        return v;
+    }
     std::env::var("YTM_UPDATE_AS").unwrap_or_else(|_| build_version())
 }
 
@@ -127,6 +135,10 @@ pub fn is_nightly(version: &str) -> bool {
 /// beside the exe, or on Linux `install.sh` its `install.txt`), or on macOS runs from
 /// an app bundle that isn't the portable one, so it's safe to update in place.
 pub fn installed() -> bool {
+    // Android: the app downloads its APK and hands it to Android's installer.
+    if cfg!(target_os = "android") {
+        return true;
+    }
     if std::env::var_os("YTM_UPDATE_FORCE").is_some() {
         return true;
     }
@@ -519,6 +531,7 @@ impl Updater {
             notes: Default::default(),
             downloads: Default::default(),
             nightly: Arc::new(AtomicBool::new(nightly)),
+            apk: Default::default(),
         }
     }
 
@@ -653,6 +666,9 @@ impl Updater {
     }
 
     async fn run(&self, nightly: bool) -> anyhow::Result<State> {
+        #[cfg(target_os = "android")]
+        return self.run_android().await;
+        #[allow(unreachable_code)]
         let http = client()?;
         // The list, on stable too: GitHub's latest release is the one copies before 2.0.3
         // read, so it can stay the 2.0.3 that brings 2.0.2 back to 0.x while 0.x goes on.
@@ -752,10 +768,104 @@ impl Updater {
         Ok(State::Ready { version, installer: ready })
     }
 
+    /// Android: the latest `android-<version>` release; a newer one is `Available`, for the
+    /// listener to download (`download`) and install from Settings › About › Updates.
+    #[cfg(target_os = "android")]
+    async fn run_android(&self) -> anyhow::Result<State> {
+        let http = client()?;
+        let latest = RELEASES.replace("https://github.com/", "https://api.github.com/repos/") + "/latest";
+        let release: serde_json::Value = github_api(&http, &latest).await?.json().await?;
+        let tag = release["tag_name"].as_str().unwrap_or_default();
+        let version = tag.trim_start_matches("android-").trim_start_matches('v').to_owned();
+        if let Some(body) = release["body"].as_str() {
+            self.notes.lock().unwrap().insert(version.clone(), Some(body.to_owned()));
+        }
+        let current = current_version();
+        if version.is_empty() || !newer(&version, &current) {
+            log::info!("update: {current} is current (latest {tag})");
+            return Ok(State::UpToDate);
+        }
+        let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.ends_with(".apk")))) else {
+            log::info!("update: release {tag} has no APK yet");
+            return Ok(State::UpToDate);
+        };
+        let url = asset["browser_download_url"].as_str().unwrap_or_default().to_owned();
+        *self.apk.lock().unwrap() = Some(asset.clone());
+        log::info!("update: {version} is out");
+        Ok(State::Available { version, url })
+    }
+
+    /// Android: download the available APK (with its progress in the state), check it,
+    /// and make it `Ready` to install.
+    #[cfg(target_os = "android")]
+    pub fn download(&self) {
+        let State::Available { version, url } = self.state() else { return };
+        let Some(asset) = self.apk.lock().unwrap().clone() else { return };
+        self.set(State::Downloading { version: version.clone(), percent: 0 });
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => return this.set(State::Failed(e.to_string())),
+            };
+            let got = rt.block_on(async {
+                let http = client()?;
+                std::fs::create_dir_all(&this.dir)?;
+                let path = this.dir.join(format!("enormeer-ytm-rs-{version}.apk"));
+                let size = asset["size"].as_u64().unwrap_or(0);
+                let mut resp = http.get(&url).send().await?.error_for_status()?;
+                let part = path.with_extension("part");
+                let mut file = std::io::BufWriter::new(std::fs::File::create(&part)?);
+                let (mut got, mut shown) = (0u64, 0u8);
+                while let Some(chunk) = resp.chunk().await? {
+                    std::io::Write::write_all(&mut file, &chunk)?;
+                    got += chunk.len() as u64;
+                    let percent = (got * 100).checked_div(size).map_or(0, |p| p.min(100) as u8);
+                    if percent != shown {
+                        shown = percent;
+                        this.set(State::Downloading { version: version.clone(), percent });
+                    }
+                }
+                std::io::Write::flush(&mut file)?;
+                drop(file);
+                if size > 0 && got != size {
+                    let _ = std::fs::remove_file(&part);
+                    anyhow::bail!("download incomplete ({got} of {size} bytes)");
+                }
+                std::fs::rename(&part, &path)?;
+                if let Some(sum) = asset_sha256(&asset)
+                    && file_sha256(&path)? != sum
+                {
+                    let _ = std::fs::remove_file(&path);
+                    anyhow::bail!("the download doesn't match the release (SHA-256)");
+                }
+                anyhow::Ok(path)
+            });
+            match got {
+                Ok(installer) => this.set(State::Ready { version, installer }),
+                Err(e) => this.set(State::Failed(format!("{e:#}"))),
+            }
+        });
+    }
+
+    /// Android: the install ended without replacing the app (cancelled, or failed).
+    #[cfg(target_os = "android")]
+    pub fn install_failed(&self, why: String) {
+        self.set(State::Failed(why));
+    }
+
     /// Run the downloaded installer silently once this process has exited, then
     /// (if `relaunch`) start the updated app.
     pub fn install(&self, relaunch: bool) {
         let State::Ready { installer, .. } = self.state() else { return };
+        // Android: Android's own installer takes the APK; the app is replaced, or
+        // `install_failed` says why not.
+        #[cfg(target_os = "android")]
+        {
+            let _ = relaunch;
+            crate::android::install_apk(&installer);
+            return;
+        }
         // An AppImage's binary is in its image, gone once it exits: the image file is
         // what's replaced and started again.
         let exe = appimage_file().unwrap_or_else(|| std::env::current_exe().unwrap_or_default());

@@ -132,6 +132,12 @@ fn rail(app: &mut App) {
 /// each page it opens; the soft keyboard follows the focused text box.
 #[cfg(target_os = "android")]
 pub fn logic(app: &mut App, ctx: &egui::Context) {
+    // An update that didn't install: Settings › About › Updates says why.
+    if let Some(why) = crate::android::take_install_failure()
+        && let Some(u) = &app.updater
+    {
+        u.install_failed(why);
+    }
     // Shared links (YouTube, YouTube Music) and the app's shortcuts and tile.
     for uri in crate::android::take_links() {
         open_uri(app, ctx, &uri);
@@ -219,6 +225,17 @@ fn open_uri(app: &mut App, ctx: &egui::Context, uri: &str) {
         Some("phone") => app.actions.push(Action::Go(Page::Library(LibTab::Phone))),
         Some("downloads") => app.actions.push(Action::Go(Page::Library(LibTab::Downloads))),
         Some("recognize") => super::recognize::toggle(app),
+        // The update notification: Settings › About, where Download and Install are.
+        Some("updates") => {
+            app.settings_open = true;
+            app.settings_page = true;
+            app.settings_tab = super::pages::SettingsTab::About;
+            if let Some(u) = &app.updater
+                && matches!(u.state(), crate::update::State::Idle | crate::update::State::UpToDate | crate::update::State::Failed(_))
+            {
+                u.check();
+            }
+        }
         Some(other) => log::info!("unknown shortcut {other}"),
         None => match crate::link::parse(uri) {
             Some(link) => app.actions.push(Action::OpenLink(link, false)),

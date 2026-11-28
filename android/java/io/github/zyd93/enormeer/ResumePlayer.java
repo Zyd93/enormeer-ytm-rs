@@ -56,8 +56,14 @@ public final class ResumePlayer extends BroadcastReceiver {
     }
 
     static void show(Context c) {
+        Notification n = build(c);
+        if (n != null) ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(ID, n);
+    }
+
+    /** The paused player, or null when there's nothing to carry on with. */
+    static Notification build(Context c) {
         SharedPreferences p = prefs(c);
-        if (!p.getBoolean("resumable", false)) return;
+        if (!p.getBoolean("resumable", false)) return null;
         // Only once for this end: ✕, a tap or the hour clears it.
         p.edit().putBoolean("resumable", false).apply();
         String title = p.getString("title", "");
@@ -85,7 +91,7 @@ public final class ResumePlayer extends BroadcastReceiver {
             Bitmap art = BitmapFactory.decodeFile(cover.getPath());
             if (art != null) b.setLargeIcon(art);
         }
-        ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(ID, b.build());
+        return b.build();
     }
 
     static void hide(Context c) {

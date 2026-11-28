@@ -299,7 +299,8 @@ public final class Bridge {
             // Ended on purpose: nothing to carry on with, and the service isn't to come back.
             ResumePlayer.setResumable(c, false);
             c.stopService(new Intent(c, PlaybackService.class));
-            ((android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancelAll();
+            // The playing notification only (never the paused player of an earlier end).
+            ((android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(1);
             if (PlaybackService.session != null) PlaybackService.session.release();
         }
         android.os.Process.killProcess(android.os.Process.myPid());

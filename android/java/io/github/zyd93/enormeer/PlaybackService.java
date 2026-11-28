@@ -396,6 +396,28 @@ public class PlaybackService extends Service {
         WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
         wifi = wm.createWifiLock(Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_HIGH_PERF : WifiManager.WIFI_MODE_FULL, "ytm-rs:playback");
         wifi.setReferenceCounted(false);
+        // Created with no app in this process: Android starting it again after the app was
+        // ended from outside (a phone maker's Recents ends the whole app when its card is
+        // swiped away, music or not). It may never get a start call then, so it's handled
+        // here.
+        if (!Bridge.ready) ui.post(this::orphaned);
+    }
+
+    private boolean orphanHandled;
+
+    /**
+     * No app to play anything: the old player Android puts back (its controls would do
+     * nothing) goes, and the song it was on waits as a paused player (ResumePlayer).
+     */
+    private void orphaned() {
+        if (orphanHandled) return;
+        orphanHandled = true;
+        android.util.Log.i("enormeer", "started again after the app was ended from outside");
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+        else stopForeground(true);
+        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(NOTIFICATION);
+        ResumePlayer.show(this);
+        stopSelf();
     }
 
     @Override
@@ -404,12 +426,9 @@ public class PlaybackService extends Service {
             KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
             if (key != null && key.getAction() == KeyEvent.ACTION_DOWN) mediaKey(key.getKeyCode());
         }
-        // Android starting it again after the app was ended from outside (a phone maker's
-        // Recents ends the whole app when its card is swiped away): no app to play, so the
-        // song it was on waits as a paused player in the notifications (ResumePlayer).
-        if (intent == null && !Bridge.ready) {
-            ResumePlayer.show(this);
-            stopSelf();
+        // Started with no app in this process: see onCreate.
+        if (!Bridge.ready) {
+            orphaned();
             return START_NOT_STICKY;
         }
         foreground();
@@ -546,7 +565,9 @@ public class PlaybackService extends Service {
     public void onTaskRemoved(Intent rootIntent) {
         // Swiped out of Recents: the music plays on, the player stays in the notifications
         // (its ✕ quits). With nothing playing or paused there's nothing to keep.
-        if (state == 0) Bridge.closedByUser();
+        // (Only for the app running here: started again after an end from outside, this
+        // service only shows the paused player, which this mustn't take away.)
+        if (state == 0 && Bridge.ready) Bridge.closedByUser();
         super.onTaskRemoved(rootIntent);
     }
 

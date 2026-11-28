@@ -179,13 +179,10 @@ pub fn logic(app: &mut App, ctx: &egui::Context) {
     }
     // Android Auto: its lists when they change, and what was picked there.
     auto(app, ctx);
-    // The Wi-Fi lock (kept while playing) only for songs streamed, not ones on the phone.
-    let cur = app.current().map(|t| t.id.clone());
-    let sid = egui::Id::new("android-streaming");
-    if ctx.data(|d| d.get_temp::<Option<String>>(sid)) != Some(cur.clone()) {
-        crate::android::streaming(!cur.as_deref().is_some_and(|id| crate::downloads::path(id).is_some()));
-        ctx.data_mut(|d| d.insert_temp(sid, cur));
-    }
+    // In the background the logic runs every half second (events come at once), or
+    // four times a second for the floating lyrics' line.
+    let tick = if app.floating_lyrics { 250 } else { 500 };
+    eframe::ytm_android::TICK_MS.store(tick, std::sync::atomic::Ordering::Relaxed);
     // An update that didn't install: Settings › About › Updates says why.
     if let Some(why) = crate::android::take_install_failure()
         && let Some(u) = &app.updater

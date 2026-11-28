@@ -615,3 +615,13 @@ impl core::fmt::Display for Error {
 
 /// Short for `Result<T, eframe::Error>`.
 pub type Result<T = (), E = Error> = core::result::Result<T, E>;
+
+/// ytm-rs: Android in the background (no window), where the app's logic runs on a timer:
+/// how often (`TICK_MS`), and `URGENT` set by an event that should be handled now.
+#[doc(hidden)]
+pub mod ytm_android {
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    pub static TICK_MS: AtomicU64 = AtomicU64::new(500);
+    pub static URGENT: AtomicBool = AtomicBool::new(false);
+}

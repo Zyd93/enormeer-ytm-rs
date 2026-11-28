@@ -92,8 +92,15 @@ public final class Bridge {
         }
     }
 
-    public static void streaming(Object passed, String on) {
-        PlaybackService.streaming = "1".equals(on);
+    public static void fetching(Object passed, String on) {
+        PlaybackService.setFetching("1".equals(on));
+    }
+
+    static native void nativeVisible(boolean visible);
+
+    /** The app in sight or not: background work slows down when it isn't. */
+    static void visible(boolean on) {
+        if (ready) nativeVisible(on);
     }
 
     static void ok(int id, String value) { nativeAnswer(id, 0, value); }

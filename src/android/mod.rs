@@ -43,6 +43,13 @@ pub fn app() -> Option<&'static AndroidApp> {
 }
 
 fn wake() {
+    wake_now();
+}
+
+/// An event for the app (a media button, a link, the screen coming back): handled now,
+/// not at the next background tick.
+pub fn wake_now() {
+    eframe::ytm_android::URGENT.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(c) = CTX.get() {
         c.request_repaint();
     }
@@ -335,9 +342,15 @@ pub fn multicast(on: bool) {
     call_void("multicast", &[if on { "1" } else { "0" }]);
 }
 
-/// Whether the song playing streams (the Wi-Fi lock) or plays from a file on the phone.
-pub fn streaming(on: bool) {
-    call_void("streaming", &[if on { "1" } else { "0" }]);
+/// A song downloading (or not any more): the Wi-Fi lock is held only then.
+pub fn fetching(on: bool) {
+    call_void("fetching", &[if on { "1" } else { "0" }]);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeVisible(_: JNIEnv, _: JClass, visible: jni::sys::jboolean) {
+    crate::power::set_on_screen(visible != 0);
+    wake_now();
 }
 
 /// Dark icons in the status and navigation bars (over light pages), or light ones.

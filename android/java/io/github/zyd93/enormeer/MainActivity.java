@@ -226,11 +226,13 @@ public class MainActivity extends NativeActivity {
     protected void onStart() {
         super.onStart();
         LyricsOverlay.setAppVisible(this, true);
+        Bridge.visible(true);
     }
 
     @Override
     protected void onStop() {
         LyricsOverlay.setAppVisible(this, false);
+        Bridge.visible(false);
         super.onStop();
     }
 

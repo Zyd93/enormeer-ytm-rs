@@ -603,6 +603,14 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
     // The earliest frame still to show.
     let showing_from = |last_out: f64| shared.frames.lock().unwrap().front().map_or(last_out, |f| f.pts);
     'play: while !shared.stop.load(Ordering::Relaxed) {
+        // Out of sight (Android in the background; picture-in-picture is in sight): no
+        // pictures to make, only the sound plays. Back in sight, it picks up where the
+        // song is.
+        if !crate::power::on_screen() {
+            shared.frames.lock().unwrap().clear();
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
         let clock = status.position_smooth().as_secs_f64();
         if let Some(at) = restart.take().or_else(|| seek_target(&fragments, next, clock, showing_from(last_out))) {
             next = at;
@@ -658,6 +666,9 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
                     }
                     if shared.frames.lock().unwrap().len() < READY {
                         break;
+                    }
+                    if !crate::power::on_screen() {
+                        continue 'play;
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }

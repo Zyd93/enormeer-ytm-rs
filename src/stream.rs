@@ -567,6 +567,8 @@ pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, sh
                     }
                     Claim::Done => break,
                 };
+                // Downloading (not waiting for room in the window): Wi-Fi at full speed.
+                let _fetching = crate::power::Fetching::start();
                 let (a, b) = if segments.is_none() { shared.range(idx) } else { (0, 0) };
                 let what = if segments.is_some() { format!("segment {idx}") } else { format!("range {a}-{b}") };
                 let mut attempt = 0;

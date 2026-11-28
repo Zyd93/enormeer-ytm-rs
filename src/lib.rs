@@ -4,6 +4,7 @@
 // First: its tr! is used everywhere after.
 #[macro_use]
 mod i18n;
+mod power;
 mod appicon;
 mod fullscreen;
 mod hls;
@@ -263,6 +264,9 @@ pub(crate) fn create_app(cc: &eframe::CreationContext) -> Result<Box<dyn eframe:
     static CTX: OnceLock<egui::Context> = OnceLock::new();
     let _ = CTX.set(ctx.clone());
     let wake = || {
+        // An event: on Android in the background, handled now rather than at the next tick.
+        #[cfg(target_os = "android")]
+        eframe::ytm_android::URGENT.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(c) = CTX.get() {
             c.request_repaint();
         }

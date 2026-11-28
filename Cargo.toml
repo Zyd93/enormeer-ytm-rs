@@ -196,3 +196,6 @@ eframe = { path = "vendor/eframe" }
 # background (and the next activity taking it over), rather than waiting on the main
 # thread for the app to end, which froze it: see "ytm-rs" in its native_activity/glue.rs.
 android-activity = { path = "vendor/android-activity" }
+# cpal (rodio's) opening Android's audio output in power-saving mode, as music: see
+# "ytm-rs" in vendor/cpal/src/host/aaudio/mod.rs.
+cpal = { path = "vendor/cpal" }

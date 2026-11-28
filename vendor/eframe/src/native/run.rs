@@ -387,9 +387,16 @@ impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
                             {
                                 when.max(Instant::now() + INVISIBLE_WINDOW_REPAINT_INTERVAL)
                             } else if cfg!(target_os = "android") && self.winit_app.window(window_id).is_none() {
-                                // ytm-rs: in the background the logic runs a few times a
-                                // second at most, not at the frame rate it asks for.
-                                when.max(Instant::now() + std::time::Duration::from_millis(200))
+                                // ytm-rs: in the background the logic runs on a slow timer
+                                // (crate::ytm_android), not at the frame rate it asks for;
+                                // an event (a media button, the song ending) goes now.
+                                use std::sync::atomic::Ordering;
+                                if crate::ytm_android::URGENT.swap(false, Ordering::Relaxed) {
+                                    when
+                                } else {
+                                    let tick = crate::ytm_android::TICK_MS.load(Ordering::Relaxed);
+                                    when.max(Instant::now() + std::time::Duration::from_millis(tick))
+                                }
                             } else {
                                 when
                             };

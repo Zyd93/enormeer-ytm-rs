@@ -276,8 +276,32 @@ public class PlaybackService extends Service {
         return out.toByteArray();
     }
 
-    /** What the app is playing from: the Wi-Fi lock is only for streaming. */
-    static volatile boolean streaming = true;
+    /** A song downloading: Wi-Fi is held at full speed only then (a song takes seconds). */
+    static volatile boolean fetching;
+
+    /** Let go of Wi-Fi a few seconds after the last block, not between blocks. */
+    private static final Runnable wifiIdle = () -> {
+        fetching = false;
+        if (running != null) running.updateWifi();
+    };
+
+    static void setFetching(boolean on) {
+        ui.post(() -> {
+            ui.removeCallbacks(wifiIdle);
+            if (on) {
+                fetching = true;
+                if (running != null) running.updateWifi();
+            } else {
+                ui.postDelayed(wifiIdle, 3000);
+            }
+        });
+    }
+
+    private void updateWifi() {
+        if (wifi == null) return;
+        if (fetching && state != 0) wifi.acquire();
+        else if (wifi.isHeld()) wifi.release();
+    }
 
     static PendingIntent action(int what) {
         Intent i = new Intent(ACTION).setPackage(app.getPackageName()).putExtra("what", what);
@@ -358,8 +382,7 @@ public class PlaybackService extends Service {
             // Played again by hand: headphones coming back later aren't a reason to resume.
             pausedByUnplug = 0;
             wake.acquire(6 * 60 * 60 * 1000L);
-            if (streaming) wifi.acquire();
-            else if (wifi.isHeld()) wifi.release();
+            updateWifi();
             requestFocus();
             listenNoisy(true);
             foreground();

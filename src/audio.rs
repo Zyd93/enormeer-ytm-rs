@@ -1225,7 +1225,13 @@ impl Output {
             log::warn!("audio: output device error: {e}");
             report();
         };
-        let sink = match DeviceSinkBuilder::from_device(device).and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback()) {
+        // Android: the device is fed 100 ms at a time (rodio's own pick is 50 ms), in
+        // power-saving mode (vendor/cpal): fewer wakeups, the same sound.
+        #[cfg(target_os = "android")]
+        let builder = DeviceSinkBuilder::from_device(device).map(|b| b.with_buffer_size(rodio::cpal::BufferSize::Fixed(4800)));
+        #[cfg(not(target_os = "android"))]
+        let builder = DeviceSinkBuilder::from_device(device);
+        let sink = match builder.and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback()) {
             Ok(s) => s,
             Err(e) => {
                 log::warn!("audio: couldn't open the output device: {e}");
@@ -1797,6 +1803,9 @@ fn run(
         // waking to let go of the device.
         let timeout = match idle_since {
             _ if sleep_rise.is_some() => Duration::from_millis(10),
+            // With nothing on screen (Android in the background) a quarter second is
+            // fresh enough, and lets the phone sleep more.
+            None if !crate::power::on_screen() => Duration::from_millis(250),
             None => Duration::from_millis(100),
             Some(since) if output.is_open() => IDLE_CLOSE.saturating_sub(since.elapsed()).max(Duration::from_millis(10)),
             Some(_) => Duration::from_secs(3600),

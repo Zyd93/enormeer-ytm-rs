@@ -264,7 +264,11 @@ public final class Bridge {
     public static void moveToBack(Object passed) {
         final Activity a = MainActivity.current;
         if (a == null) return;
-        UI.post(() -> a.moveTaskToBack(true));
+        UI.post(() -> {
+            // With a song loaded, leaving takes the app's card out of Recents (MainActivity).
+            if (PlaybackService.state != 0 && a instanceof MainActivity) ((MainActivity) a).leaveRunning();
+            else a.moveTaskToBack(true);
+        });
     }
 
     /** The app is quitting (Quit, or closed from Recents): it ends its process itself

@@ -42,6 +42,7 @@ public final class Bridge {
     static native void nativeMediaEvent(int kind, long arg);
     static native void nativeNetwork(boolean metered);
     static native void nativeInstallFailed(String why);
+    static native void nativeAutoPlay(String mediaId);
 
     static void ok(int id, String value) { nativeAnswer(id, 0, value); }
     static void cancelled(int id) { nativeAnswer(id, 1, null); }
@@ -437,6 +438,10 @@ public final class Bridge {
     public static void lyricLine(Object passed, String text) {
         final Activity a = MainActivity.current;
         if (a != null) LyricsOverlay.setLine(a, text);
+    }
+
+    public static void autoLists(Object passed, String json) {
+        AutoService.update(json);
     }
 
     public static boolean hasPermission(Object passed, String name) {

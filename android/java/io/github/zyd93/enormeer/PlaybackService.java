@@ -144,6 +144,8 @@ public class PlaybackService extends Service {
             @Override public void onSkipToPrevious() { Bridge.nativeMediaEvent(4, 0); }
             @Override public void onStop() { Bridge.nativeMediaEvent(1, 0); }
             @Override public void onSeekTo(long pos) { Bridge.nativeMediaEvent(6, pos); }
+            // Android Auto: a song picked from Up next, Downloads or On this phone.
+            @Override public void onPlayFromMediaId(String mediaId, android.os.Bundle extras) { Bridge.nativeAutoPlay(mediaId); }
             @Override public void onFastForward() { Bridge.nativeMediaEvent(7, 10_000); }
             @Override public void onRewind() { Bridge.nativeMediaEvent(8, 10_000); }
             @Override public void onCustomAction(String action, android.os.Bundle extras) {

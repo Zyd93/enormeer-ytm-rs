@@ -47,6 +47,9 @@
         android:networkSecurityConfig="@xml/network"
         android:requestLegacyExternalStorage="true">
 
+        <!-- Android Auto: a media app. -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -115,6 +118,13 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver android:name=".Installer" android:exported="false" />
+
+        <!-- Android Auto and other media browsers. -->
+        <service android:name=".AutoService" android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
 
         <!-- Home-screen widget. -->
         <receiver android:name=".PlayerWidget" android:exported="true" android:label="Enormeer ytm-rs">

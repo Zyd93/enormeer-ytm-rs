@@ -148,6 +148,8 @@ pub fn logic(app: &mut App, ctx: &egui::Context) {
             ctx.data_mut(|d| d.insert_temp(id, line));
         }
     }
+    // Android Auto: its lists when they change, and what was picked there.
+    auto(app, ctx);
     // An update that didn't install: Settings › About › Updates says why.
     if let Some(why) = crate::android::take_install_failure()
         && let Some(u) = &app.updater
@@ -274,4 +276,52 @@ fn current_lyric_line(app: &App) -> Option<String> {
     let t = ((pos - off) * 1000.0) as i32;
     let line = lyrics.lines.iter().rev().find(|l| l.start <= t)?;
     (!line.instrumental && t <= line.start + line.dur.max(4000)).then(|| line.text.clone())
+}
+
+/// Android Auto: Up next, Downloads and On this phone for the car's screen, sent when
+/// they change; a song picked there plays from its place in that list.
+#[cfg(target_os = "android")]
+fn auto(app: &mut App, ctx: &egui::Context) {
+    use crate::model::Track;
+    if app.downloads.is_none() {
+        app.read_downloads();
+    }
+    let lists: [(&str, &[Track]); 3] = [
+        ("queue", app.queue.tracks.as_slice()),
+        ("downloads", app.downloads.as_deref().unwrap_or_default()),
+        ("phone", app.phone.as_deref().unwrap_or_default()),
+    ];
+    let key = lists.iter().map(|(_, l)| l.iter().map(|t| t.id.len() + t.id.as_bytes().first().copied().unwrap_or(0) as usize).sum::<usize>() + l.len() * 7919).sum::<usize>();
+    let id = egui::Id::new("android-auto-lists");
+    if ctx.data(|d| d.get_temp::<usize>(id)) != Some(key) {
+        ctx.data_mut(|d| d.insert_temp(id, key));
+        let json = serde_json::Value::Object(
+            lists
+                .iter()
+                .map(|(name, l)| {
+                    let rows = l.iter().take(200).map(|t| serde_json::json!({"title": t.title, "artist": t.artist_line(), "art": t.thumbs.first().map(|th| th.url.clone()).unwrap_or_default()}));
+                    ((*name).to_owned(), serde_json::Value::Array(rows.collect()))
+                })
+                .collect(),
+        );
+        crate::android::auto_lists(&json.to_string());
+    }
+    for picked in crate::android::take_auto_play() {
+        let Some((list, i)) = picked.split_once(':') else { continue };
+        let Ok(i) = i.parse::<usize>() else { continue };
+        match list {
+            "queue" => app.actions.push(super::Action::QueueJump(i)),
+            "downloads" => {
+                if let Some(d) = app.downloads.clone() {
+                    app.actions.push(super::Action::Play(d, i));
+                }
+            }
+            "phone" => {
+                if let Some(p) = app.phone.clone() {
+                    app.actions.push(super::Action::Play(p, i));
+                }
+            }
+            _ => {}
+        }
+    }
 }

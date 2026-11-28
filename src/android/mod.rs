@@ -363,6 +363,26 @@ pub fn lyric_line(text: &str) {
     call_void("lyricLine", &[text]);
 }
 
+/// Android Auto's lists (JSON: queue, downloads, phone; each title, artist, art).
+pub fn auto_lists(json: &str) {
+    call_void("autoLists", &[json]);
+}
+
+static AUTO_PLAY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Songs picked in Android Auto (`<list>:<index>`) since the last call.
+pub fn take_auto_play() -> Vec<String> {
+    std::mem::take(&mut *AUTO_PLAY.lock().unwrap())
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeAutoPlay(mut env: JNIEnv, _: JClass, id: JString) {
+    if let Ok(id) = env.get_string(&id).map(String::from) {
+        AUTO_PLAY.lock().unwrap().push(id);
+        wake();
+    }
+}
+
 /// Whether Android leaves the app out of battery optimization (it keeps playing with
 /// battery saver on and in Doze).
 pub fn battery_exempt() -> bool {

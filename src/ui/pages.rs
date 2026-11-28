@@ -21,13 +21,15 @@ const CARD: f32 = 180.0;
 fn shelf_card_w(ui: &Ui) -> f32 {
     if super::phone::is_phone(ui.ctx()) {
         ((ui.available_width() - 12.0) / 2.25).clamp(132.0, 160.0)
+    } else if super::phone::is_tv() {
+        212.0
     } else {
         CARD
     }
 }
 
 fn shelf_gap(ui: &Ui) -> f32 {
-    if super::phone::is_phone(ui.ctx()) { 12.0 } else { 18.0 }
+    if super::phone::is_phone(ui.ctx()) { 12.0 } else if super::phone::is_tv() { 22.0 } else { 18.0 }
 }
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
@@ -512,11 +514,11 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
                     ui.set_max_width((area.width() - 16.0).max(200.0));
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                         let count = if picked.is_empty() { crate::tr!("ui-select-songs").to_owned() } else { tr!("ui-selected-count", count = picked.len()) };
                         ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
-                        ui.add_space(10.0);
+                        ui.add_space(6.0);
                         if !picked.is_empty() {
                             if button(ui, crate::tr!("ui-add-playlist"), icon::LIST_PLUS, true).clicked() {
                                 acts.push(Action::AddToPlaylist(picked.clone()));
@@ -535,7 +537,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                                 acts.extend(picked.iter().cloned().map(Action::Enqueue));
                             }
                             // Two or more: one station blending their radios.
-                            if picked.len() >= 2 && button(ui, crate::tr!("ui-mix-radio"), icon::RADIO, false).clicked() {
+                            if picked.len() >= 2 && button(ui, crate::tr!("ui-mix-radio"), icon::RADIO, true).clicked() {
                                 acts.push(Action::MixRadio(picked.clone()));
                             }
                             if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
@@ -626,6 +628,12 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
                 if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, more) && more {
                     more_picks = tracks.last().map(|t| t.id.clone());
+                }
+                if picks == Some(i) && tracks.len() >= 2 {
+                    ui.add_space(6.0);
+                    if pill(ui, crate::tr!("ui-mix-radio"), Some(icon::RADIO), false).clicked() {
+                        app.actions.push(Action::MixRadio(tracks.iter().take(5).cloned().collect()));
+                    }
                 }
             }
         }
@@ -1567,11 +1575,29 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         LibTab::Phone => {
             let Some(songs) = &app.phone else {
                 // Reading the phone's music isn't allowed yet: Android has asked.
-                widgets::note(ui, crate::tr!("nav-phone-allow"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
-                ui.add_space(12.0);
-                if pill(ui, crate::tr!("nav-phone-allow-button"), Some(icon::MUSIC), true).clicked() {
-                    app.read_phone();
-                }
+                let accent = app.accent_color();
+                egui::Frame::new()
+                    .fill(theme::glass_panel(0.05))
+                    .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
+                    .corner_radius(16)
+                    .inner_margin(egui::Margin::symmetric(20, 20))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (badge, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                            ui.painter().circle_filled(badge.center(), 22.0, theme::with_alpha(accent, 0.16));
+                            widgets::icon_at(ui, badge.center(), icon::MUSIC, 20.0, accent);
+                            ui.add_space(10.0);
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(LibTab::Phone.label()).font(theme::semibold(16.0)).color(theme::text()));
+                                ui.add_space(4.0);
+                                widgets::note(ui, crate::tr!("nav-phone-allow"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+                            });
+                        });
+                        ui.add_space(14.0);
+                        if pill(ui, crate::tr!("nav-phone-allow-button"), Some(icon::MUSIC), true).clicked() {
+                            app.read_phone();
+                        }
+                    });
                 // Read again once it's allowed (the answer comes from Android's dialog).
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                 #[cfg(target_os = "android")]
@@ -1581,7 +1607,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 return;
             };
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 if !songs.is_empty() {
                     if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
                         app.actions.push(play_all(&app.find, &app.page, songs));
@@ -1593,12 +1619,71 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             if songs.is_empty() {
-                ui.label(RichText::new(crate::tr!("nav-phone-empty")).color(theme::text_dim()));
+                egui::Frame::new()
+                    .fill(theme::glass_panel(0.04))
+                    .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
+                    .corner_radius(14)
+                    .inner_margin(egui::Margin::symmetric(18, 18))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            widgets::icon_at(ui, ui.cursor().min + vec2(10.0, 10.0), icon::MUSIC, 18.0, theme::text_dim());
+                            ui.add_space(24.0);
+                            widgets::note(ui, crate::tr!("nav-phone-empty"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+                        });
+                    });
+                return;
             }
-            let songs = app.phone.as_deref().unwrap_or_default();
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            let group_id = egui::Id::unique("phone-group");
+            let mut group = ui.ctx().data(|d| d.get_temp::<u8>(group_id)).unwrap_or(0);
+            widgets::h_chip_row(ui, "phone-group-chips", |ui| {
+                for (id, label) in [(0u8, crate::tr!("nav-songs")), (1, crate::tr!("nav-albums")), (2, crate::tr!("nav-artists"))] {
+                    if chip(ui, label, group == id).clicked() {
+                        group = id;
+                    }
+                }
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(group_id, group));
+            ui.add_space(8.0);
+            let songs_list = app.phone.as_deref().unwrap_or_default().to_vec();
+            if group == 0 {
+                list(ui, &rows, &app.liked, &songs_list, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            } else {
+                let mut groups: std::collections::BTreeMap<String, Vec<Track>> = std::collections::BTreeMap::new();
+                for t in &songs_list {
+                    let key = if group == 1 {
+                        t.album.as_ref().map(|a| a.name.trim()).filter(|s| !s.is_empty()).unwrap_or("Unknown album").to_owned()
+                    } else {
+                        let a = t.artist_line();
+                        if a.trim().is_empty() { "Unknown artist".to_owned() } else { a }
+                    };
+                    groups.entry(key).or_default().push(t.clone());
+                }
+                for (name, items) in groups {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&name).font(theme::semibold(15.0)).color(theme::text()));
+                        ui.label(RichText::new(format!("({})", items.len())).font(theme::regular(13.0)).color(theme::text_dim()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
+                                app.actions.push(Action::Play(items.clone(), 0));
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    for (idx, t) in items.iter().enumerate() {
+                        if !rows.shows(t) {
+                            continue;
+                        }
+                        ui.push_id(&t.id, |ui| {
+                            if track_row(ui, t, &rows.opts(&app.liked, t, None, group != 1), &mut app.actions).clicked() {
+                                app.actions.push(Action::Play(items.clone(), idx));
+                            }
+                        });
+                    }
+                }
+            }
         }
         LibTab::Downloads => {
             let Some(songs) = &app.downloads else { return };
@@ -2538,21 +2623,6 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
                 app.backend.set_high_quality(app.high_quality);
             }
         });
-        // Android: what mobile data may use.
-        if cfg!(target_os = "android") {
-            divider(ui);
-            setting_row(ui, tr!("settings-hq-on-mobile"), Some(tr!("settings-hq-on-mobile-desc")), |ui| {
-                if toggle(ui, &mut app.hq_on_mobile, tr!("settings-hq-on-mobile")).changed() {
-                    crate::network::set_hq_on_mobile(app.hq_on_mobile);
-                }
-            });
-            divider(ui);
-            setting_row(ui, tr!("settings-wifi-only-downloads"), Some(tr!("settings-wifi-only-downloads-desc")), |ui| {
-                if toggle(ui, &mut app.wifi_only_downloads, tr!("settings-wifi-only-downloads")).changed() {
-                    crate::network::set_wifi_only_downloads(app.wifi_only_downloads);
-                }
-            });
-        }
         divider(ui);
         stereo_settings(app, ui);
         divider(ui);
@@ -2568,6 +2638,22 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             }
         });
     });
+    // Android: dedicated Mobile data controls grouped cleanly.
+    if cfg!(target_os = "android") {
+        settings_section(ui, tr!("settings-hq-on-mobile"), None, None, |ui| {
+            setting_row(ui, tr!("settings-hq-on-mobile"), Some(tr!("settings-hq-on-mobile-desc")), |ui| {
+                if toggle(ui, &mut app.hq_on_mobile, tr!("settings-hq-on-mobile")).changed() {
+                    crate::network::set_hq_on_mobile(app.hq_on_mobile);
+                }
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-wifi-only-downloads"), Some(tr!("settings-wifi-only-downloads-desc")), |ui| {
+                if toggle(ui, &mut app.wifi_only_downloads, tr!("settings-wifi-only-downloads")).changed() {
+                    crate::network::set_wifi_only_downloads(app.wifi_only_downloads);
+                }
+            });
+        });
+    }
 }
 
 /// Settings › Music videos.
@@ -3229,7 +3315,8 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             let desc = if exempt { tr!("settings-battery-exempt-on") } else { tr!("settings-battery-exempt-off") };
             setting_row(ui, tr!("settings-battery-exempt"), Some(desc), |ui| {
                 let label = if exempt { tr!("settings-battery-open") } else { tr!("settings-battery-allow") };
-                if pill(ui, label, None, false).clicked() {
+                let glyph = exempt.then_some(icon::CHECK);
+                if pill(ui, label, glyph, !exempt).clicked() {
                     crate::android::request_battery_exempt();
                 }
             });
@@ -3577,9 +3664,24 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 _ => check = pill(ui, tr!("settings-check-now"), None, false).clicked(),
             }
         });
-        // The download's progress, as a bar.
+        // Sleek rounded download progress bar + percentage readout.
         if let Some(State::Downloading { percent, .. }) = &state {
-            ui.add(egui::ProgressBar::new(*percent as f32 / 100.0).show_percentage().desired_height(8.0));
+            let frac = (*percent as f32 / 100.0).clamp(0.0, 1.0);
+            let accent = app.accent_color();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let text_w = 42.0;
+                let bar_w = (ui.available_width() - text_w - 10.0).max(80.0);
+                let (track, _) = ui.allocate_exact_size(vec2(bar_w, 10.0), Sense::hover());
+                ui.painter().rect_filled(track, 5.0, theme::glass(0.14));
+                if frac > 0.0 {
+                    let fill = Rect::from_min_size(track.min, vec2((track.width() * frac).max(10.0), track.height()));
+                    ui.painter().rect_filled(fill, 5.0, accent);
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("{percent}%")).font(theme::semibold(12.5)).color(theme::text()));
+            });
+            ui.add_space(10.0);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         // The other kind of Linux install, still there beside this one.

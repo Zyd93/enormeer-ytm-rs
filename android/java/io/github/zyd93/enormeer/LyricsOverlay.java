@@ -2,7 +2,10 @@ package io.github.zyd93.enormeer;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -60,13 +63,23 @@ final class LyricsOverlay {
             WindowManager wm = (WindowManager) c.getApplicationContext().getSystemService(Context.WINDOW_SERVICE);
             if (want && view == null) {
                 view = new TextView(c.getApplicationContext());
+                float d = c.getResources().getDisplayMetrics().density;
                 view.setText(line);
-                view.setTextColor(0xFFFFFFFF);
-                view.setTextSize(16);
-                view.setMaxWidth((int) (c.getResources().getDisplayMetrics().widthPixels * 0.8));
-                view.setBackgroundColor(0xCC000000);
-                int pad = (int) (12 * c.getResources().getDisplayMetrics().density);
-                view.setPadding(pad, pad / 2, pad, pad / 2);
+                view.setTextColor(Color.WHITE);
+                view.setTextSize(16.5f);
+                view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                view.setGravity(Gravity.CENTER);
+                view.setShadowLayer(4f, 0f, 1.5f * d, 0x80000000);
+                view.setMaxWidth((int) (c.getResources().getDisplayMetrics().widthPixels * 0.84f));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0xDC13151C);
+                bg.setCornerRadius(22f * d);
+                bg.setStroke((int) Math.max(1f, d), 0x33FFFFFF);
+                view.setBackground(bg);
+                if (Build.VERSION.SDK_INT >= 21) view.setElevation(8f * d);
+                int px = (int) (18f * d);
+                int py = (int) (10f * d);
+                view.setPadding(px, py, px, py);
                 params = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                     Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);

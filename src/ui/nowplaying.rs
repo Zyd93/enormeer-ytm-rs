@@ -45,7 +45,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let bar_h = if phone { super::phone::NP_BAR_H + ins.bottom } else { app.bar_height() };
+    // On desktop/tablet/TV bottom player bar reserves system bottom inset too.
+    let bar_h = if phone {
+        super::phone::NP_BAR_H + ins.bottom
+    } else {
+        app.bar_height() + if cfg!(target_os = "android") { ins.bottom } else { 0.0 }
+    };
     let content_h = if app.fullscreen { screen.height() } else { screen.height() - bar_h };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
@@ -92,7 +97,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             let area = if phone && !app.fullscreen {
                 Rect::from_min_max(rect.min + vec2(16.0, ins.top + 8.0), rect.max - vec2(16.0, 8.0))
             } else {
-                rect.shrink2(vec2(pad_x, pad_y))
+                let extra_top = if cfg!(target_os = "android") { ins.top } else { 0.0 };
+                let extra_x = if super::phone::is_tv() { ins.left.max(ins.right).max(16.0) } else { ins.left.max(ins.right) };
+                Rect::from_min_max(rect.min + vec2(pad_x + extra_x, pad_y + extra_top), rect.max - vec2(pad_x + extra_x, pad_y))
             };
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
@@ -397,7 +404,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
-        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
+        let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused || touch_or_tv, 0.2);
         if t <= 0.0 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
             return;
@@ -1078,9 +1086,10 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     (col, side, card)
 }
 
-/// Room for lyrics beside something else.
+/// Room for lyrics beside something else (landscape tablets share the side-by-side layout cleanly).
 fn content_wide(ctx: &egui::Context, area: Rect) -> bool {
-    !portrait_layout(ctx, area) && area.width() >= 860.0
+    let min_w = if super::phone::is_tablet(ctx) { 680.0 } else { 860.0 };
+    !portrait_layout(ctx, area) && area.width() >= min_w
 }
 
 /// Upper pixel bound imposed by the theme on the artwork size; by the window's width
@@ -2629,8 +2638,8 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     switch_row(ui, &tip, &mut app.show_trans);
     switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
     // This song's timing for the shown source: ‹ +0.0s ›
-    let phone = super::phone::is_phone(ui.ctx());
-    let row_h = if phone { 44.0 } else { ROW };
+    let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let row_h = if touch_or_tv { 44.0 } else { ROW };
     let off = app.lyric_prefs.song_offset(&id, shown);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
@@ -2658,12 +2667,12 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 /// `opens`, an arrow, and `contents` beside the menu on hover or click (or expanded inline
 /// on phones so submenus never clip off-screen).
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, opens: bool, contents: impl FnOnce(&mut Ui)) {
-    let phone = super::phone::is_phone(ui.ctx());
-    let row_h = if phone { 44.0 } else { ROW };
+    let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let row_h = if touch_or_tv { 44.0 } else { ROW };
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
     let inline_id = resp.id.with("phone-sub");
-    let open = if phone {
+    let open = if touch_or_tv {
         opens && ui.ctx().data(|d| d.get_temp::<bool>(inline_id).unwrap_or(false))
     } else {
         egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id))
@@ -2671,6 +2680,9 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), opens && (resp.hovered() || open), 0.12);
     if h > 0.0 {
         ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
+    }
+    if opens {
+        widgets::focus_ring(ui, &resp, row, theme::menu_item_radius());
     }
     ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let arrow = if opens { 22.0 } else { 0.0 };
@@ -2682,8 +2694,8 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
     let value_pos = pos2(value_x, row.center().y - value_g.size().y / 2.0);
     widgets::galley_tipped(ui, value_pos, value_g, theme::text_dim(), value);
     if opens {
-        widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), if phone && open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, theme::text_dim());
-        if phone {
+        widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), if touch_or_tv && open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, theme::text_dim());
+        if touch_or_tv {
             if resp.clicked() {
                 ui.ctx().data_mut(|d| d.insert_temp(inline_id, !open));
             }
@@ -2706,13 +2718,14 @@ pub(super) fn menu_caption(ui: &mut Ui, text: &str) {
 /// A lyrics source on one line: its sync type's dot, name and sync type, with a check
 /// on the one shown.
 fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
-    let row_h = if super::phone::is_phone(ui.ctx()) { 44.0 } else { ROW };
+    let row_h = if super::phone::is_touch(ui.ctx()) || super::phone::is_tv() { 44.0 } else { ROW };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let resp = named(resp, &crate::tr!("player-lyrics-source-name", name = name)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || current {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * current as u8 as f32 + 0.08 * h));
     }
+    widgets::focus_ring(ui, &resp, rect, theme::menu_item_radius());
     ui.painter().circle_filled(pos2(rect.left() + 16.0, rect.center().y), 3.0, sync_color(sync));
     let kind = widgets::galley(ui, sync_label(sync), theme::regular(12.0), theme::text_faint(), 90.0);
     let kind_x = rect.right() - 34.0 - kind.size().x;
@@ -2730,7 +2743,7 @@ const ROW: f32 = 32.0;
 
 /// A label with an on/off switch; the whole row toggles.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
-    let row_h = if super::phone::is_phone(ui.ctx()) { 44.0 } else { ROW };
+    let row_h = if super::phone::is_touch(ui.ctx()) || super::phone::is_tv() { 44.0 } else { ROW };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
@@ -2740,6 +2753,7 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
+    widgets::focus_ring(ui, &resp, rect, theme::menu_item_radius());
     ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
@@ -2751,8 +2765,9 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
 
 /// A small icon button (24 × 24 on desktop, 34 × 34 on phones).
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
-    let side = if super::phone::is_phone(ui.ctx()) { 34.0 } else { 22.0 };
-    let h = if super::phone::is_phone(ui.ctx()) { 34.0 } else { 24.0 };
+    let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let side = if touch { 36.0 } else { 22.0 };
+    let h = if touch { 36.0 } else { 24.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(side, h), if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, tip).on_hover_text(tip);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -2760,6 +2775,7 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
     if h > 0.0 {
         ui.painter().rect_filled(rect, 7.0, theme::glass(0.12 * h));
     }
+    widgets::focus_ring(ui, &resp, rect, 7.0);
     let a = if enabled { 0.6 + 0.35 * h } else { 0.25 };
     widgets::icon_at(ui, rect.center(), glyph, 14.0, theme::with_alpha(Color32::WHITE, a));
     resp
@@ -2769,9 +2785,11 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
 fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     let font = theme::semibold(12.0);
     let g = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE));
-    let h = if super::phone::is_phone(ui.ctx()) { 34.0 } else { 24.0 };
+    let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let h = if touch { 36.0 } else { 24.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 12.0, h), Sense::click());
     let resp = named(resp, tip).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+    widgets::focus_ring(ui, &resp, rect, 7.0);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let gold = Color32::from_rgb(255, 214, 120);
     let fill = if on { theme::with_alpha(Color32::from_rgb(255, 196, 64), 0.16 + 0.06 * h) } else { theme::glass(0.12 * h) };

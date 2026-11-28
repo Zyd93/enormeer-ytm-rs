@@ -336,7 +336,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 if let Some(url) = &deb_url {
-                    if widgets::pill(ui, crate::tr!("settings-download"), None, true).clicked() {
+                    if widgets::pill(ui, crate::tr!("settings-download"), Some(icon::DOWNLOAD), true).clicked() {
                         // Android: the app downloads it, with its progress in Settings › About.
                         #[cfg(target_os = "android")]
                         {
@@ -358,7 +358,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 } else if available.is_some() {
                     close = widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked();
                 } else if ready && cfg!(target_os = "android") {
-                    if widgets::pill(ui, crate::tr!("settings-update-install"), None, true).clicked() {
+                    if widgets::pill(ui, crate::tr!("settings-update-install"), Some(icon::SPARKLES), true).clicked() {
                         if let Some(u) = &app.updater {
                             u.install(false);
                         }

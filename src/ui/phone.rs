@@ -60,9 +60,14 @@ pub fn insets(ctx: &egui::Context) -> Insets {
 }
 
 /// A tablet: the desktop's layout (the sidebar, the full player bar), sized for touch.
-#[allow(dead_code)]
 pub fn is_tablet(ctx: &egui::Context) -> bool {
     cfg!(target_os = "android") && !is_phone(ctx) && !is_tv()
+}
+
+/// Touch devices on Android (phones and tablets — no pointer hover).
+#[allow(dead_code)]
+pub fn is_touch(ctx: &egui::Context) -> bool {
+    is_phone(ctx) || is_tablet(ctx)
 }
 
 /// A TV: read from across the room and driven by a remote's D-pad.
@@ -205,6 +210,17 @@ pub fn logic(app: &mut App, ctx: &egui::Context) {
         rail(app);
     }
     ctx.data_mut(|d| d.insert_temp(pages, depth));
+
+    // Tablets below ~900 pt start in rail mode so the page has breathing room.
+    let w = ctx.content_rect().width();
+    let tab_rail_id = egui::Id::new("android-tablet-narrow");
+    let now_narrow = is_tablet(ctx) && w < 900.0;
+    if ctx.data(|d| d.get_temp::<bool>(tab_rail_id)) != Some(now_narrow) {
+        ctx.data_mut(|d| d.insert_temp(tab_rail_id, now_narrow));
+        if now_narrow {
+            rail(app);
+        }
+    }
 
     let id = egui::Id::new("android-keyboard");
     let want = ctx.text_edit_focused();

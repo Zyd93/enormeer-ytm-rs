@@ -475,18 +475,35 @@ pub fn loader(ui: &mut Ui) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 }
 
-/// The theme's ring on what has keyboard focus.
+/// The theme's ring on what has keyboard or D-pad focus.
 pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
-    let Some(f) = crate::preset::active().app.controls.focus.as_ref() else { return };
     if !resp.has_focus() {
         return;
     }
+    let tv = super::phone::is_tv();
+    if tv {
+        // Auto-scroll newly focused D-pad targets cleanly into the TV viewport.
+        let tracked = egui::Id::unique("tv-focus-scrolled");
+        if ui.ctx().data(|d| d.get_temp::<egui::Id>(tracked)) != Some(resp.id) {
+            ui.ctx().data_mut(|d| d.insert_temp(tracked, resp.id));
+            ui.scroll_to_rect(rect.expand(24.0), None);
+        }
+    }
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    let c = crate::preset::paint(&f.color, accent);
-    let outer = rect.expand(f.px + f.inner_px);
-    ui.painter().rect_stroke(outer, radius + f.px + f.inner_px, egui::Stroke::new(f.px, c), egui::StrokeKind::Inside);
-    if f.inner_px > 0.0 {
-        ui.painter().rect_stroke(rect.expand(f.inner_px), radius + f.inner_px, egui::Stroke::new(f.inner_px, Color32::BLACK), egui::StrokeKind::Inside);
+    if let Some(f) = crate::preset::active().app.controls.focus.as_ref() {
+        let px = if tv { f.px.max(3.0) } else { f.px };
+        let inner_px = if tv { f.inner_px.max(1.5) } else { f.inner_px };
+        let c = if tv && !theme::light() { theme::lerp_color(crate::preset::paint(&f.color, accent), Color32::WHITE, 0.35) } else { crate::preset::paint(&f.color, accent) };
+        let outer = rect.expand(px + inner_px);
+        ui.painter().rect_stroke(outer, radius + px + inner_px, egui::Stroke::new(px, c), egui::StrokeKind::Inside);
+        if inner_px > 0.0 {
+            ui.painter().rect_stroke(rect.expand(inner_px), radius + inner_px, egui::Stroke::new(inner_px, Color32::BLACK), egui::StrokeKind::Inside);
+        }
+    } else if tv {
+        // Themes without a desktop focus ring still get an unmistakable 10-foot ring on Android TV.
+        let outer = rect.expand(4.5);
+        ui.painter().rect_stroke(outer, radius + 4.5, egui::Stroke::new(3.0, Color32::WHITE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect.expand(1.5), radius + 1.5, egui::Stroke::new(1.5, theme::shade(0.85)), egui::StrokeKind::Inside);
     }
 }
 
@@ -525,7 +542,8 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
 
 /// `icon_button` that grows and turns on hover: `[scale, degrees]`.
 pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool, hover: Option<[f32; 2]>) -> Response {
-    let d = if super::phone::is_phone(ui.ctx()) { (size + 16.0).max(40.0) } else { size + 16.0 };
+    let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let d = if touch { (size + 16.0).max(42.0) } else { size + 16.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
     let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -634,6 +652,7 @@ pub fn more_pill(ui: &mut Ui, name: &str) -> Response {
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.15);
     ui.painter().circle_filled(rect.center(), 19.0, theme::glass(0.10 + 0.08 * h));
+    focus_ring(ui, &resp, rect, 19.0);
     icon_at(ui, rect.center(), icon::ELLIPSIS_VERTICAL, 18.0, theme::text());
     resp
 }
@@ -863,7 +882,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     // contains_pointer, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer(), 0.22);
+    let tv_focus = super::phone::is_tv() && resp.has_focus();
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer() || tv_focus, 0.22);
     let look = &crate::preset::active().app;
     let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
@@ -933,7 +953,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     }
     linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_side = if super::phone::is_phone(ui.ctx()) { 36.0 } else { 30.0 };
+    focus_ring(ui, &resp, img, radius);
+    let more_side = if super::phone::is_touch(ui.ctx()) || super::phone::is_tv() { 38.0 } else { 30.0 };
     let more_rect = Rect::from_center_size(pos2(rect.right() - more_side / 2.0, sub_y + 8.0), Vec2::splat(more_side));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
@@ -1040,7 +1061,7 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             }
             if super::actions::shareable(t) {
                 menu_divider(ui);
-                if menu_action(ui, None, share_label()) {
+                if share_menu_action(ui, share_label()) {
                     acts.push(Action::Share(t.clone()));
                 }
             }
@@ -1054,6 +1075,7 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
     if response.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
         ui.painter().rect_filled(rect, 7.0, theme::glass(0.16));
     }
+    focus_ring(ui, &response, rect, 7.0);
     let lit = if crate::preset::active().app.card_look.menu_hover_accent { ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED) } else { theme::text() };
     let color = if response.hovered() { lit } else { theme::text_dim() };
     if crate::preset::active().app.row_look.menu_dots_across {
@@ -1170,29 +1192,44 @@ pub fn menu_divider(ui: &mut Ui) {
     ui.add_space(5.0);
 }
 
+enum MenuIcon {
+    Glyph(char),
+    Share,
+    Arrow,
+    None,
+}
+
 pub fn menu_action(ui: &mut Ui, glyph: Option<char>, label: &str) -> bool {
-    menu_row(ui, glyph, label, true, None)
+    menu_row(ui, glyph.map_or(MenuIcon::Arrow, MenuIcon::Glyph), label, None)
+}
+
+/// Share row: vector share icon on Android's system share sheet, link arrow elsewhere.
+pub fn share_menu_action(ui: &mut Ui, label: &str) -> bool {
+    let icon = if cfg!(target_os = "android") { MenuIcon::Share } else { MenuIcon::Arrow };
+    menu_row(ui, icon, label, None)
 }
 
 /// A menu row for one of several choices (a Sort menu's orders), ticked when it's the one
 /// on. Looks like [`menu_action`]'s rows, the tick where their icons go.
 pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
-    menu_row(ui, on.then_some(icon::CHECK), label, false, None)
+    menu_row(ui, if on { MenuIcon::Glyph(icon::CHECK) } else { MenuIcon::None }, label, None)
 }
 
-/// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
-fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
+/// A menu row with an icon glyph, share icon, arrow, or blank slot.
+fn menu_row(ui: &mut Ui, leading: MenuIcon, label: &str, unlike: Option<&Track>) -> bool {
     let m = crate::preset::active().app.menu_look;
-    let row_h = if super::phone::is_phone(ui.ctx()) { m.row_px.max(44.0) } else { m.row_px.max(26.0) };
+    let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let row_h = if touch { m.row_px.max(44.0) } else { m.row_px.max(26.0) };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.hovered() {
         ui.painter().rect_filled(rect, m.row_radius, theme::glass(m.hover));
     }
+    focus_ring(ui, &response, rect, m.row_radius);
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
     }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    let color = if response.hovered() || response.has_focus() { theme::text() } else { theme::text_dim() };
     // Rows slide in as the menu opens.
     let slide = if m.item_slide > 0.0 && !theme::anim_off() {
         let since = ui.ctx().input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened"))).unwrap_or(0.0);
@@ -1208,10 +1245,13 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
         if gesture.hint {
             super::ratings::unlike_hint(ui, &response);
         }
-    } else if let Some(glyph) = glyph {
-        icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
-    } else if arrow {
-        ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
+    } else {
+        match leading {
+            MenuIcon::Glyph(glyph) => icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color),
+            MenuIcon::Share => super::vector::share(ui, pos2(icon_x, rect.center().y), 16.0, color),
+            MenuIcon::Arrow => { ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color); }
+            MenuIcon::None => {}
+        }
     }
     ui.painter().text(pos2(text_x, rect.center().y), Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
@@ -1227,7 +1267,7 @@ pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, act
 
 /// The song menu's items, for menus that add their own (now playing's options).
 pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
-    if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
+    if menu_row(ui, MenuIcon::Glyph(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
     if menu_action(ui, Some(icon::THUMBS_DOWN), crate::tr!("ui-dislike-song")) {
@@ -1241,7 +1281,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     {
         acts.push(Action::RemoveFromPlaylist(vec![i]));
     }
-    if menu_action(ui, None, share_label()) {
+    if share_menu_action(ui, share_label()) {
         acts.push(Action::Share(Target::Song(t.clone())));
     }
     match crate::downloads::file_for(t) {
@@ -1266,7 +1306,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
     let gap = 2.0;
     let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
-    let h = if super::phone::is_phone(ui.ctx()) { 44.0 } else { 36.0 };
+    let h = if super::phone::is_touch(ui.ctx()) || super::phone::is_tv() { 44.0 } else { 36.0 };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let cell = |ui: &mut Ui, label: &str| {
@@ -1276,7 +1316,8 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
             if resp.hovered() {
                 ui.painter().rect_filled(r, m.row_radius, theme::glass(m.hover));
             }
-            let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
+            focus_ring(ui, &resp, r, m.row_radius);
+            let color = if resp.hovered() || resp.has_focus() { theme::text() } else { theme::text_dim() };
             (r, resp, color)
         };
         let label = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") };
@@ -1311,7 +1352,19 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
             acts.push(Action::AddToPlaylist(vec![t.clone()]));
         }
-        if icon(ui, icon::LINK, share_label()) {
+        let shared = {
+            let (r, resp, color) = cell(ui, share_label());
+            if cfg!(target_os = "android") {
+                super::vector::share(ui, r.center(), 16.0, color);
+            } else {
+                icon_at(ui, r.center(), icon::LINK, 16.0, color);
+            }
+            if resp.clicked() {
+                ui.close();
+            }
+            resp.clicked()
+        };
+        if shared {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {
@@ -1568,8 +1621,8 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         None => &crate::preset::active().app.row_look,
     };
-    let phone = super::phone::is_phone(ui.ctx());
-    let row_h = if phone { rl.height.max(58.0) } else { rl.height };
+    let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let row_h = if touch { rl.height.max(58.0) } else { rl.height };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return base;
@@ -1586,7 +1639,8 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
+    focus_ring(ui, &resp, rect, rl.radius);
+    let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered || resp.has_focus(), 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
     let rect = if rl.hover_scale != 1.0 || press != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (rl.hover_scale - 1.0) * h) * press) } else { rect };
@@ -1756,16 +1810,17 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     // Not `hovered`: the queue's drag grip counts as dragged from the press, which would hide
     // the × before the click lands. The queue leaves it out once a drag has really started.
-    let phone = super::phone::is_phone(ui.ctx());
-    match o.queue_remove.filter(|_| phone || base.contains_pointer()) {
+    let always_actions = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    match o.queue_remove.filter(|_| always_actions || base.contains_pointer()) {
         Some(i) => {
-            let side = if phone { 38.0 } else { 28.0 };
+            let side = if always_actions { 40.0 } else { 28.0 };
             let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(side));
             let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), crate::tr!("ui-remove-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
             if xr.hovered() {
                 ui.painter().circle_filled(x.center(), side / 2.0, theme::glass(0.16));
             }
-            icon_at(ui, x.center(), icon::X, if phone { 17.0 } else { 15.0 }, if xr.hovered() { theme::text() } else { theme::text_dim() });
+            focus_ring(ui, &xr, x, side / 2.0);
+            icon_at(ui, x.center(), icon::X, if always_actions { 17.0 } else { 15.0 }, if xr.hovered() { theme::text() } else { theme::text_dim() });
             if xr.clicked() {
                 acts.push(Action::QueueRemove(i));
             }
@@ -1776,13 +1831,13 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             }
         }
     }
-    let more_side = if phone { 40.0 } else { 30.0 };
+    let more_side = if always_actions { 40.0 } else { 30.0 };
     let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(more_side));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
-    // On phones, always show it so touch users can reach song options directly.
+    // On phones, tablets and TVs, always show it so touch/remote users can reach song options directly.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
-    if phone || !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+    if always_actions || !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
         menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
         if rl.hover_menu {
@@ -1885,7 +1940,7 @@ fn checkbox(ui: &Ui, c: Pos2, on: bool) {
 pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>) -> (bool, bool) {
     let mut res = (false, false);
     let phone = super::phone::is_phone(ui.ctx());
-    let arrows = if phone { None } else { arrows };
+    let arrows = if super::phone::is_touch(ui.ctx()) || super::phone::is_tv() { None } else { arrows };
     let look = &crate::preset::active().app;
     ui.add_space(if phone { 16.0 } else { 26.0 });
     ui.horizontal(|ui| {

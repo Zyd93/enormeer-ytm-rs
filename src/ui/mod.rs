@@ -1742,7 +1742,8 @@ impl App {
             return 0.0;
         }
         if !phone::is_phone(ctx) {
-            return self.bar_height();
+            let extra = if cfg!(target_os = "android") { phone::insets(ctx).bottom } else { 0.0 };
+            return self.bar_height() + extra;
         }
         let ins = phone::insets(ctx);
         if self.np_open && self.current().is_some() {
@@ -2163,7 +2164,11 @@ impl eframe::App for App {
                     }
                     f
                 };
-                let bar_h = if phone { self.phone_bar_height(&ctx, np) } else { self.bar_height() };
+                let bar_h = if phone {
+                    self.phone_bar_height(&ctx, np)
+                } else {
+                    self.bar_height() + if cfg!(target_os = "android") { ins.bottom } else { 0.0 }
+                };
                 egui::Panel::bottom("player").resizable(false)
                     .exact_size(bar_h)
                     // Over now playing its fill goes on the bar's own layer, with the rest of it.
@@ -2204,7 +2209,9 @@ impl eframe::App for App {
                 // The logo's row is 32 points tall.
                 // On macOS it starts below the traffic lights, which have the top row to themselves.
                 let below = titlebar::below_lights(&ctx) as i8;
-                let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
+                let top_inset = if cfg!(target_os = "android") { (ins.top as i8).max(12) } else { 0 };
+                let bot_inset = if cfg!(target_os = "android") && self.current().is_none() { ins.bottom as i8 } else { 0 };
+                let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0).max(top_inset) + below, bottom: 16 + bot_inset };
                 let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
                 let side_frame = match app_style.sidebar {
                     SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
@@ -2275,8 +2282,11 @@ impl eframe::App for App {
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let central_margin = if phone {
                 egui::Margin { left: 14, right: 14, top: 0, bottom: 0 }
+            } else if phone::is_tv() {
+                // 10-foot overscan margin + safe insets for Android TV displays.
+                egui::Margin { left: (ins.left as i8 + 28).max(28), right: (ins.right as i8 + 28).max(28), top: (ins.top as i8).max(18), bottom: 0 }
             } else {
-                egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }
+                egui::Margin { left: 28, right: ins.right as i8, top: titlebar::top_margin(14, 42.0).max(ins.top as i8 + if cfg!(target_os = "android") { 8 } else { 0 }), bottom: 0 }
             };
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(central_margin))
@@ -2343,8 +2353,12 @@ impl eframe::App for App {
                 egui::pos2(screen.right(), (screen.bottom() - bot_pad).max(screen.top() + ins.top + 180.0)),
             )
         } else {
-            let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
-            screen.with_max_y(screen.bottom() - under_bar)
+            let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() + if cfg!(target_os = "android") { ins.bottom } else { 0.0 } };
+            let bot_pad = if cfg!(target_os = "android") && ins.ime > 10.0 { ins.ime } else { under_bar };
+            egui::Rect::from_min_max(
+                egui::pos2(screen.left(), screen.top() + if cfg!(target_os = "android") { ins.top } else { 0.0 }),
+                egui::pos2(screen.right(), (screen.bottom() - bot_pad).max(screen.top() + 200.0)),
+            )
         };
         pages::settings_sheet(self, &ctx, settings_region);
         if np > 0.001 {

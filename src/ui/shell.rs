@@ -246,6 +246,7 @@ fn menu_button(app: &mut App, ui: &mut Ui) {
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
+    widgets::focus_ring(ui, &resp, r, 18.0);
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
     for dy in [-5.5, 0.0, 5.5] {
         let y = r.center().y + dy;
@@ -1255,7 +1256,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         return;
                     }
                     let now = ui.input(|i| i.time);
-                    let row_h = if phone { 46.0 } else { 40.0 };
+                    let row_h = if phone || super::phone::is_tablet(ctx) || super::phone::is_tv() { 46.0 } else { 40.0 };
                     let mut picked = false;
                     for (i, s) in app.suggestions.1.clone().into_iter().enumerate() {
                         let term = s.text;
@@ -1631,7 +1632,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     let phone = super::phone::is_phone(ui.ctx());
     let [pad_x, pad_top] = chrome.bar_pad.unwrap_or([16.0, 6.0]);
-    let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom()));
+    let ins = super::phone::insets(ui.ctx());
+    let bottom_pad = if !phone && cfg!(target_os = "android") { ins.bottom } else { 0.0 };
+    let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom() - bottom_pad));
     // On phones: Now playing renders its own touch scrubber and 5-button transport inside
     // `phone_bar`; while browsing, the top hairline is display-only so swiping up to open
     // Now playing isn't stolen by seeking.
@@ -1777,7 +1780,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     let [pad_x, pad_top] = chrome.bar_pad.unwrap_or([16.0, 6.0]);
-    let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom()));
+    let ins = super::phone::insets(ui.ctx());
+    let bottom_pad = if !phone && cfg!(target_os = "android") { ins.bottom } else { 0.0 };
+    let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom() - bottom_pad));
     let cy = row.center().y;
     let time_under = chrome.time_at == crate::preset::TimeAt::UnderTransport;
     // Stock YouTube Music's order: the transport on the left, the song in the middle.
@@ -1996,9 +2001,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
         let rating_size = 19.0;
         let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-        // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
-        let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
+        // Hidden at rest in some themes, there on hover/focus, and always visible on touch/TV.
+        let always_controls = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+        let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus() || always_controls;
         let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
+        widgets::focus_ring(ui, &lresp, lr, 18.0);
         let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
         let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
         if like_a > 0.0 {
@@ -2016,7 +2023,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // Hidden at rest with the heart in the same themes; kept while its menu is open.
         let kid = ui.scope_id().with("song-more");
         let open_id = kid.with("open");
-        if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+        if !chrome.like_on_hover || on_song || always_controls || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options"));
             // Up from the bar: below it is the window's edge.
             widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, liked, None, &mut app.actions));
@@ -2067,6 +2074,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let presp = ui.interact(pr, ui.scope_id().with("play"), Sense::click());
     let presp = named(presp, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     let ph = theme::anim_bool(ui.ctx(), presp.id.with("h"), presp.hovered(), 0.15);
+    widgets::focus_ring(ui, &presp, pr, 23.0 * play_size);
     let controls = &app.look().app.controls;
     let scale = play_size * if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 + (controls.play_hover_scale - 1.0) * ph };
     use crate::preset::PlayButton;

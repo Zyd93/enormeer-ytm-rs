@@ -504,6 +504,7 @@ settings-updates-dev-build = Updates only work in the installed or portable app 
 settings-checking-for-updates = Checking for updates…
 settings-up-to-date = You're on the latest version ({ $version }).
 settings-update-downloading = Downloading { $version }… { $percent }%
+settings-update-ready-android = Version { $version } is downloaded. Tap Install to update.
 settings-update-ready = Version { $version } is ready. It installs when you close ytm-rs.
 settings-update-available = Version { $version } is out. { $step }
 settings-update-failed = Couldn't check for updates: { $error }

@@ -43,6 +43,7 @@ window-got-it = Got it
 window-installed-when-closed = Version { $version } is ready. It installs when you close the app.
 window-notes-status = You’re on { $version }. { $step }
 window-package-instructions = Download the new package and install it with sudo pacman -U.
+window-package-android = Download it here, then tap Install: the app updates itself and keeps your data.
 window-package-download = Download the new .deb and open it to install it over this one.
 window-package-appimage = Download the new AppImage and use it in place of this one.
 window-package-flatpak = This copy updates through Flatpak: run flatpak update, or check your software store.

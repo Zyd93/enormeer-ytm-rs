@@ -295,12 +295,16 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(j);
             });
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("ytm-rs {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
+            ui.label(egui::RichText::new(format!("{} {}", crate::APP_NAME, d.version)).font(theme::bold(26.0)).color(theme::text()));
             ui.add_space(6.0);
             let sub = if available.is_some() {
                 crate::tr!("window-notes-status", version = crate::update::current_version(), step = crate::update::package_step())
             } else if ready {
-                crate::tr!("window-installed-when-closed", version = d.version.as_str())
+                if cfg!(target_os = "android") {
+                    crate::tr!("settings-update-ready-android", version = d.version.as_str())
+                } else {
+                    crate::tr!("window-installed-when-closed", version = d.version.as_str())
+                }
             } else if d.version == crate::update::current_version() {
                 crate::tr!("window-current-version").to_owned()
             } else {
@@ -333,12 +337,34 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 if let Some(url) = &deb_url {
                     if widgets::pill(ui, crate::tr!("settings-download"), None, true).clicked() {
+                        // Android: the app downloads it, with its progress in Settings › About.
+                        #[cfg(target_os = "android")]
+                        {
+                            let _ = url;
+                            if let Some(u) = &app.updater {
+                                u.download();
+                            }
+                            // Asked again once it's downloaded: Install.
+                            app.update_announced = false;
+                            app.settings_open = true;
+                            app.settings_page = true;
+                            app.settings_tab = super::pages::SettingsTab::About;
+                        }
+                        #[cfg(not(target_os = "android"))]
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                         close = true;
                     }
                     close |= widgets::pill(ui, crate::tr!("window-later"), None, false).clicked();
                 } else if available.is_some() {
                     close = widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked();
+                } else if ready && cfg!(target_os = "android") {
+                    if widgets::pill(ui, crate::tr!("settings-update-install"), None, true).clicked() {
+                        if let Some(u) = &app.updater {
+                            u.install(false);
+                        }
+                        close = true;
+                    }
+                    close |= widgets::pill(ui, crate::tr!("window-later"), None, false).clicked();
                 } else if ready {
                     restart = widgets::pill(ui, crate::tr!("settings-restart-to-update"), None, true).clicked();
                     close = widgets::pill(ui, crate::tr!("window-later"), None, false).clicked();

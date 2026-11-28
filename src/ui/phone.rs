@@ -287,6 +287,13 @@ fn open_uri(app: &mut App, ctx: &egui::Context, uri: &str) {
         Some("phone") => app.actions.push(Action::Go(Page::Library(LibTab::Phone))),
         Some("downloads") => app.actions.push(Action::Go(Page::Library(LibTab::Downloads))),
         Some("recognize") => super::recognize::toggle(app),
+        // The paused player left after the app was ended from outside: carry on with the
+        // song where it stopped (the session was put back as the app started).
+        Some("resume") => {
+            if app.queue.index.is_some() && !app.playing() {
+                app.toggle();
+            }
+        }
         // The update notification: Settings › About, where Download and Install are.
         Some("updates") => {
             app.settings_open = true;

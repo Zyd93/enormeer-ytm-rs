@@ -69,6 +69,7 @@ public class PlaybackService extends Service {
             ensureSession(c);
             boolean newCover = !cov.equals(cover);
             title = t; artist = a; album = al; cover = cov; duration = dur;
+            ResumePlayer.remember(app, t, a, al);
             if (newCover) {
                 art = null;
                 loadArt(cov);
@@ -83,6 +84,7 @@ public class PlaybackService extends Service {
             ensureSession(c);
             int was = state;
             state = s;
+            ResumePlayer.setResumable(c, s != 0);
             position = pos;
             pushState();
             if (s == 0) {
@@ -150,6 +152,7 @@ public class PlaybackService extends Service {
     static void stop(Context c) {
         ui.post(() -> {
             state = 0;
+            ResumePlayer.setResumable(c, false);
             if (running != null) running.stopSelf();
             NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
             nm.cancel(NOTIFICATION);
@@ -281,6 +284,7 @@ public class PlaybackService extends Service {
             ui.post(() -> {
                 if (!url.equals(cover) || got == null) return;
                 art = got;
+                ResumePlayer.rememberArt(app, got);
                 pushMetadata();
                 refresh();
             });
@@ -400,9 +404,18 @@ public class PlaybackService extends Service {
             KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
             if (key != null && key.getAction() == KeyEvent.ACTION_DOWN) mediaKey(key.getKeyCode());
         }
+        // Android starting it again after the app was ended from outside (a phone maker's
+        // Recents ends the whole app when its card is swiped away): no app to play, so the
+        // song it was on waits as a paused player in the notifications (ResumePlayer).
+        if (intent == null && !Bridge.ready) {
+            ResumePlayer.show(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         foreground();
         onPlayingChanged(state == 2);
-        return START_NOT_STICKY;
+        // Ended from outside while playing: Android starts it again (above).
+        return START_STICKY;
     }
 
     /** Android 12+ can refuse a foreground service started from the background: the

@@ -296,6 +296,9 @@ public final class Bridge {
     static void endProcess() {
         Context c = PlaybackService.app;
         if (c != null) {
+            // Ended on purpose: nothing to carry on with, and the service isn't to come back.
+            ResumePlayer.setResumable(c, false);
+            c.stopService(new Intent(c, PlaybackService.class));
             ((android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancelAll();
             if (PlaybackService.session != null) PlaybackService.session.release();
         }

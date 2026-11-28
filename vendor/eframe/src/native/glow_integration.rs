@@ -574,6 +574,9 @@ impl WinitApp for GlowWinitApp<'_> {
             ..Default::default()
         };
         let _ = running.integration.update_logic_only(running.app.as_mut(), raw_input);
+        // ytm-rs: saved every so often in the background too (where the song is), in case
+        // the app is ended from outside, which gives it no chance to save.
+        running.integration.maybe_autosave(running.app.as_mut(), None);
         let quit = running.integration.should_close()
             || crate::ytm_android::QUIT.load(std::sync::atomic::Ordering::Relaxed);
         if quit {

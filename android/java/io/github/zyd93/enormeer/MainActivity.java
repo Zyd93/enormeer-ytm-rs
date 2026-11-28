@@ -33,6 +33,7 @@ public class MainActivity extends NativeActivity {
         // lookup doesn't see: load it through Java too (the same library, opened once).
         System.loadLibrary("ytm_rs");
         Bridge.loaded();
+        ResumePlayer.hide(this);
         PlayerWidget.update(this);
         current = this;
         launchUri = uriOf(getIntent());

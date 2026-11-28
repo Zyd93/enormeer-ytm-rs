@@ -157,6 +157,9 @@
             </intent-filter>
         </service>
 
+        <!-- The paused player left after the app was ended from outside (its ✕). -->
+        <receiver android:name=".ResumePlayer" android:exported="false" />
+
         <receiver android:name=".MediaButtonReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />

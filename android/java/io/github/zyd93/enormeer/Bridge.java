@@ -88,6 +88,15 @@ public final class Bridge {
         return mode == Configuration.UI_MODE_NIGHT_YES ? "1" : "0";
     }
 
+    /** "tv", "tablet" or "phone". */
+    public static String formFactor(Object passed) {
+        final Activity a = MainActivity.current;
+        if (a == null) return "phone";
+        Configuration cfg = a.getResources().getConfiguration();
+        if ((cfg.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION) return "tv";
+        return cfg.smallestScreenWidthDp >= 600 ? "tablet" : "phone";
+    }
+
     public static String fontScale(Object passed) {
         final Activity a = MainActivity.current;
         if (a == null) return null;

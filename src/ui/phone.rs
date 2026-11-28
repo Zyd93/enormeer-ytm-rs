@@ -59,9 +59,23 @@ pub fn insets(ctx: &egui::Context) -> Insets {
     }
 }
 
+/// A tablet: the desktop's layout (the sidebar, the full player bar), sized for touch.
+#[allow(dead_code)]
+pub fn is_tablet(ctx: &egui::Context) -> bool {
+    cfg!(target_os = "android") && !is_phone(ctx) && !is_tv()
+}
+
+/// A TV: read from across the room and driven by a remote's D-pad.
+pub fn is_tv() -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android::form() == crate::android::Form::Tv;
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
 /// A phone-sized screen (Android only; the desktop's narrow windows keep their layout).
 pub fn is_phone(ctx: &egui::Context) -> bool {
-    cfg!(target_os = "android") && ctx.content_rect().width() < PHONE_W
+    cfg!(target_os = "android") && ctx.content_rect().width() < PHONE_W && !is_tv()
 }
 
 #[cfg(target_os = "android")]
@@ -69,6 +83,16 @@ pub fn input_hook(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) 
     // Keep `raw.screen_rect` edge-to-edge so backgrounds fill behind transparent system
     // bars; UI chrome applies `insets(ctx)` as safe padding.
     raw.events.extend(crate::android::take_typed());
+    // A TV's remote: with nothing focused, the first D-pad press focuses the screen's first
+    // control (Tab) rather than seeking; from there the arrows move between controls and
+    // the centre button presses.
+    if crate::android::form() == crate::android::Form::Tv && ctx.memory(|m| m.focused().is_none()) {
+        for e in raw.events.iter_mut() {
+            if let egui::Event::Key { key: k @ (egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight), .. } = e {
+                *k = egui::Key::Tab;
+            }
+        }
+    }
     // Back arrives as the key winit calls BrowserBack (NativeActivity takes the keys
     // before Java's onBackPressed would see it).
     let mut backs = crate::android::take_back();

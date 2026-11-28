@@ -101,7 +101,9 @@ fn android_main(app: AndroidApp) {
             let _ = CTX.set(cc.egui_ctx.clone());
             // Phones: bigger targets. egui's points are already density-independent
             // pixels here, so this only matches Android's own text size setting.
-            let scale = font_scale();
+            // A TV is read from across the room: everything half again as big.
+            let scale = font_scale() * if form() == Form::Tv { 1.5 } else { 1.0 };
+            log::info!("form factor: {:?}", form());
             if (scale - 1.0).abs() > 0.01 {
                 cc.egui_ctx.set_zoom_factor(scale);
             }
@@ -217,6 +219,24 @@ pub fn time_zone() -> Option<String> {
 /// Whether the system is in dark mode.
 pub fn dark_mode() -> Option<bool> {
     call_string("darkMode").map(|s| s == "1")
+}
+
+/// What the app runs on: a phone, a tablet, or a TV (10-foot, remote control).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Form {
+    Phone,
+    Tablet,
+    Tv,
+}
+
+static FORM: OnceLock<Form> = OnceLock::new();
+
+pub fn form() -> Form {
+    *FORM.get_or_init(|| match call_string("formFactor").as_deref() {
+        Some("tv") => Form::Tv,
+        Some("tablet") => Form::Tablet,
+        _ => Form::Phone,
+    })
 }
 
 /// Android's text size setting (1.0 = default).

@@ -114,7 +114,7 @@ ytm-rs collects nothing about you; see [Privacy](PRIVACY.md) for every service i
 <details open>
 <summary><b>Android</b></summary>
 
-Download `enormeer-ytm-rs-<version>.apk` from this repo's [releases](https://github.com/Zyd93/enormeer-ytm-rs/releases) on your phone (Android 8 or newer) and open it; allow installing from that source when Android asks. On first start, allow notifications: the player controls show there while the app is in the background. It also plays the music already on your phone (Library › On this phone), and asks to be left out of battery optimization so it keeps playing with battery saver on. It's a first build, tested in the Android emulator. See [android/README.md](android/README.md) for what works differently on a phone.
+Download `enormeer-ytm-rs-<version>.apk` from this repo's [releases](https://github.com/Zyd93/enormeer-ytm-rs/releases) on your phone (Android 8 or newer) and open it; allow installing from that source when Android asks. On first start, allow notifications: the player controls show there while the app is in the background. It also plays the music already on your phone (Library › On this phone), and asks to be left out of battery optimization so it keeps playing with battery saver on. From 1.0.1 on, it tells you when a new version is out, with Download or Not now. Tested in the Android emulator. See [android/README.md](android/README.md) for what works differently on a phone.
 
 </details>
 

@@ -35,6 +35,26 @@ The desktop builds as before (`cargo build`). The app now lives in `src/lib.rs`;
 3. On first start, allow notifications. That's where the player controls show while
    the app is in the background.
 
+## Updates
+
+From 1.0.1 on, the app checks this repo's latest GitHub release when it opens and
+twice a day in the background. A newer version gets a notification with **Download**
+(fetches the APK and opens the installer) and **Not now** (that version isn't offered
+again; the next one is).
+
+To publish a version:
+
+```bash
+android/release.sh 1.0.2 "What's new"
+```
+
+It sets the version, builds the APK, pushes to `main` and makes the release
+`android-<version>`. Sign every release with the same key
+(`~/.android/debug.keystore`, or `KEYSTORE`) so updates install over the app; keep a copy
+of it outside this repo. An APK signed with another key can't: the app then backs its
+data up to `Download/enormeer-ytm-rs-backup.zip`, asks you to remove it, and the new one
+offers to restore it on first start.
+
 ## What Android does differently, and why
 
 | Desktop | Android |
@@ -57,7 +77,7 @@ The desktop builds as before (`cargo build`). The app now lives in `src/lib.rs`;
 | System fonts, light/dark, language, time zone | Android's |
 | Jam links (`ytm-rs://jam/…`, https share link) | The same links open the app |
 | OpenGL or wgpu | OpenGL ES 3 |
-| Self-updater | Not on Android: install a newer APK over it |
+| Self-updater | A notification when a new version is on GitHub, with Download or Not now (see Updates above) |
 | Discord status, app icon switcher | Not on Android (Discord has no local connection there; launcher icons are fixed) |
 | yt-dlp + Node fallback | Not on Android (it can't run downloaded programs). Songs play through the same in-app QuickJS path as the desktop. Only the rare fallback for age-restricted songs on non-Premium accounts is missing |
 | Screen readers (AccessKit) | Not yet: eframe supports it only with GameActivity, which needs androidx |

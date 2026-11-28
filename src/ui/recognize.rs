@@ -210,21 +210,31 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
     apply(app, ctx, v.track, out);
 }
 
-/// The card over the app, in the bottom right above the player bar.
+/// The card over the app, in the bottom right above the player bar (centered on phones).
 pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
     if !in_app(app, ctx) {
         return;
     }
     let Some(v) = view(app) else { return };
     let screen = ctx.content_rect();
+    let phone = super::phone::is_phone(ctx);
+    let ins = super::phone::insets(ctx);
+    let card_w = (screen.width() - if phone { 24.0 } else { 2.0 * MARGIN }).clamp(240.0, SIZE.x);
+    let size = egui::vec2(card_w, SIZE.y);
+    let (pivot, fixed_pos) = if phone {
+        let bot = if app.np_open { ins.bottom + 14.0 } else { app.bottom_chrome_height(ctx) + 10.0 };
+        (egui::Align2::CENTER_BOTTOM, pos2(screen.center().x, screen.bottom() - bot))
+    } else {
+        (egui::Align2::RIGHT_BOTTOM, pos2(screen.right() - MARGIN, screen.bottom() - OVER_BAR - ins.bottom))
+    };
     let fade = opacity(app, ctx);
     let out = egui::Area::new(egui::Id::unique("recognize-card"))
         .order(egui::Order::Foreground)
-        .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(pos2(screen.right() - MARGIN, screen.bottom() - OVER_BAR))
+        .pivot(pivot)
+        .fixed_pos(fixed_pos)
         .show(ctx, |ui| {
             ui.multiply_opacity(fade);
-            let (r, _) = ui.allocate_exact_size(SIZE, Sense::hover());
+            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             let shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) };
             ui.painter().add(shadow.as_shape(r, RADIUS));
             let mut out = card(app, ui, r, &v, RADIUS);
@@ -330,10 +340,12 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     }
 
     // Title and artists, or what it's doing.
-    let (x0, x1) = (art.right() + 12.0, r.right() - 10.0);
-    let w = x1 - x0;
+    let touch = super::phone::is_touch(&ctx) || super::phone::is_tv();
+    let (x0, x1) = (art.right() + 12.0, r.right() - 12.0);
+    let w = (x1 - x0).max(40.0);
+    let title_w = (w - if touch { 36.0 } else { 0.0 }).max(40.0);
     let explicit = v.track.as_ref().is_some_and(|t| t.explicit);
-    widgets::title_at(ui, pos2(x0, art.top() + 1.0), &v.title, explicit, theme::semibold(14.5), theme::text(), w);
+    widgets::title_at(ui, pos2(x0, art.top() + 1.0), &v.title, explicit, theme::semibold(14.5), theme::text(), title_w);
     let buttons = v.track.is_some() && !v.played;
     let line = widgets::galley_wrapped(ui, &v.line, theme::regular(12.5), theme::text_dim(), w, if buttons { 1 } else { 2 });
     ui.painter().galley(pos2(x0, art.top() + 22.0), line, theme::text_dim());
@@ -355,24 +367,35 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
         }
     }
 
-    // Close, as the strip's: on hover, over a backdrop so the title goes under it.
-    let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 6.0), Vec2::splat(28.0));
+    // Close button: always visible & easy to tap on touch/TV; fades in on hover elsewhere.
+    let b = if touch {
+        Rect::from_min_size(pos2(r.right() - 40.0, r.top() + 4.0), Vec2::splat(36.0))
+    } else {
+        Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 6.0), Vec2::splat(28.0))
+    };
     let name = if v.busy { tr!("recognize-cancel") } else { tr!("recognize-dismiss") };
     let resp = named(ui.interact(b, egui::Id::unique("recognize-close"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let over = ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));
-    let reveal = theme::anim_bool(&ctx, "recognize-close-reveal", over || resp.has_focus(), 0.15);
-    if reveal > 0.0 {
-        let backdrop = theme::lerp_color(base, if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
-        ui.painter().rect_filled(b.expand(2.0), 9.0, backdrop.gamma_multiply(reveal));
-        let h = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.12);
-        if h > 0.0 {
-            ui.painter().rect_filled(b, 6.0, Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h * reveal));
+    if touch {
+        ui.painter().circle_filled(b.center(), 13.0, theme::glass(0.10));
+        widgets::focus_ring(ui, &resp, b, 18.0);
+        icon_at(ui, b.center(), icon::X, 15.0, theme::text_dim());
+        out.close = resp.clicked();
+    } else {
+        let over = ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));
+        let reveal = theme::anim_bool(&ctx, "recognize-close-reveal", over || resp.has_focus(), 0.15);
+        if reveal > 0.0 {
+            let backdrop = theme::lerp_color(base, if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
+            ui.painter().rect_filled(b.expand(2.0), 9.0, backdrop.gamma_multiply(reveal));
+            let h = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.12);
+            if h > 0.0 {
+                ui.painter().rect_filled(b, 6.0, Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h * reveal));
+            }
+            let fg = theme::lerp_color(theme::text_dim(), Color32::WHITE, h);
+            icon_at(ui, b.center(), icon::X, 14.0, fg.gamma_multiply(reveal));
         }
-        let fg = theme::lerp_color(theme::text_dim(), Color32::WHITE, h);
-        icon_at(ui, b.center(), icon::X, 14.0, fg.gamma_multiply(reveal));
+        // Not while still hidden: a quick click there was meant for the card.
+        out.close = resp.clicked() && (reveal > 0.5 || resp.has_focus());
     }
-    // Not while still hidden: a quick click there was meant for the card.
-    out.close = resp.clicked() && (reveal > 0.5 || resp.has_focus());
     out
 }
 

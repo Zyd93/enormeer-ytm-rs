@@ -444,8 +444,13 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
             let kind = app.destination.kind();
             let out = icon_button(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), 19.0, crate::tr!("settings-output-device"), kind.is_some());
             let opened = out.clicked();
-            let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
-            super::pages::play_on_menu(app, opened, popup, (area.width() - 16.0).min(320.0));
+            let screen = ui.ctx().content_rect();
+            let anchor = Rect::from_min_max(pos2(screen.left(), out.rect.top()), pos2(screen.right(), out.rect.bottom() + 6.0));
+            let popup = widgets::menu_popup(&out)
+                .anchor(egui::PopupAnchor::ParentRect(anchor))
+                .align(egui::RectAlign::BOTTOM)
+                .align_alternatives(&[]);
+            super::pages::play_on_menu(app, opened, popup, (area.width() - 32.0).min(320.0));
         });
     }
     let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
@@ -2557,32 +2562,56 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     for dx in [-gap, 0.0, gap] {
         ui.painter().circle_filled(rect.center() + vec2(dx, 0.0), dot, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
     }
-    widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        // Kept short: the song's first actions as icons, the lyrics sources behind one row.
-        widgets::menu_body(ui, 256.0);
-        let liked = app.heard_liked();
-        let asked = app.actions.len();
-        widgets::song_action_icons(ui, track, liked, &mut app.actions);
-        if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
-            && let Some(rating) = app.heard_like_action(!liked)
-        {
-            app.actions[asked + index] = rating;
-        }
-        menu_divider(ui);
-        if lyrics {
-            lyric_options(app, ui);
+    let phone = super::phone::is_phone(ui.ctx());
+    let mut popup = widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    if phone {
+        let screen = ui.ctx().content_rect();
+        let anchor = Rect::from_min_max(pos2(screen.left(), rect.top()), pos2(screen.right(), rect.bottom() + 6.0));
+        popup = popup
+            .anchor(egui::PopupAnchor::ParentRect(anchor))
+            .align(egui::RectAlign::BOTTOM)
+            .align_alternatives(&[]);
+    }
+    popup.show(|ui| {
+        let draw_menu = |app: &mut App, ui: &mut Ui| {
+            // Kept short: the song's first actions as icons, the lyrics sources behind one row.
+            widgets::menu_body(ui, 256.0);
+            let liked = app.heard_liked();
+            let asked = app.actions.len();
+            widgets::song_action_icons(ui, track, liked, &mut app.actions);
+            if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
+                && let Some(rating) = app.heard_like_action(!liked)
+            {
+                app.actions[asked + index] = rating;
+            }
             menu_divider(ui);
+            if lyrics {
+                lyric_options(app, ui);
+                menu_divider(ui);
+            }
+            if app.shown_video().is_some() {
+                quality_rows(app, ui);
+                menu_divider(ui);
+            }
+            // Not in a jam: pausing would pause everyone in it.
+            if !app.jam.active() {
+                sleep_row(app, ui);
+                menu_divider(ui);
+            }
+            widgets::song_actions_rest(ui, track, &mut app.actions);
+        };
+        if phone {
+            let screen = ui.ctx().content_rect();
+            let ins = super::phone::insets(ui.ctx());
+            let max_h = (screen.bottom() - rect.bottom() - ins.bottom - 120.0).max(220.0);
+            egui::ScrollArea::vertical()
+                .max_height(max_h)
+                .auto_shrink([true, true])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(ui, |ui| draw_menu(app, ui));
+        } else {
+            draw_menu(app, ui);
         }
-        if app.shown_video().is_some() {
-            quality_rows(app, ui);
-            menu_divider(ui);
-        }
-        // Not in a jam: pausing would pause everyone in it.
-        if !app.jam.active() {
-            sleep_row(app, ui);
-            menu_divider(ui);
-        }
-        widgets::song_actions_rest(ui, track, &mut app.actions);
     });
     open
 }

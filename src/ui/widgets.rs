@@ -1176,7 +1176,7 @@ pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
 /// highlights (picked and hovered) never run together.
 pub fn menu_body(ui: &mut Ui, width: f32) {
     let w = if super::phone::is_phone(ui.ctx()) {
-        (ui.ctx().content_rect().width() - 28.0).clamp(200.0, 340.0)
+        (ui.ctx().content_rect().width() - 48.0).clamp(220.0, 336.0)
     } else {
         width
     };

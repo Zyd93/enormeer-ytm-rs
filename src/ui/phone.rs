@@ -136,7 +136,7 @@ fn back(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
         app.queue_open = false;
     } else if app.settings_open && app.settings_page {
         app.settings_page = false;
-    } else if app.fullscreen || app.np_open || app.settings_open {
+    } else if app.fullscreen || app.np_open || app.settings_open || app.account_open {
         escape(raw);
     } else if app.phone_search_open {
         app.phone_search_open = false;

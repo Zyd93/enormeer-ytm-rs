@@ -1546,10 +1546,10 @@ fn offered(all: Vec<OutputDevice>, picked: Option<&str>) -> Vec<OutputDevice> {
             Some(rank) => rank + 1,
             None => continue,
         };
-        // Only ALSA lists one output several ways. Elsewhere, two with one name (two of the
-        // same headset on a Mac) are two outputs.
-        let alsa = d.id.starts_with("alsa:");
-        match out.iter_mut().find(|(_, o)| alsa && o.name == d.name) {
+        // ALSA and Android expose multiple endpoints sharing the same device name; collapse
+        // duplicates into one entry, preferring `picked` or lowest rank.
+        let dedup = d.id.starts_with("alsa:") || cfg!(target_os = "android");
+        match out.iter_mut().find(|(_, o)| dedup && o.name.eq_ignore_ascii_case(&d.name)) {
             Some(best) if rank < best.0 => *best = (rank, d),
             Some(_) => {}
             None => out.push((rank, d)),

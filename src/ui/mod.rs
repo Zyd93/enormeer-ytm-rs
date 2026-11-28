@@ -802,9 +802,9 @@ pub struct App {
     queue_float: Option<egui::Rect>,
     /// A song row being dragged.
     row_drag: Option<row_drag::RowDrag>,
-    /// Settings: open (a sheet over the page), the category on show, and what its search
-    /// box is looking for.
+    /// Settings and Account sheets over the page.
     settings_open: bool,
+    account_open: bool,
     settings_tab: pages::SettingsTab,
     settings_query: String,
     /// In a narrow window, a category rather than the list of them.
@@ -1273,6 +1273,7 @@ impl App {
             queue_float: None,
             row_drag: None,
             settings_open: false,
+            account_open: false,
             settings_tab: Default::default(),
             settings_query: String::new(),
             settings_page: false,
@@ -1436,11 +1437,16 @@ impl App {
         self.phone_search_open = false;
         // Settings opens over the page, which stays where it is.
         if page == Page::Settings {
+            self.account_open = false;
             self.settings_open = true;
+            if cfg!(target_os = "android") && self.settings_tab == pages::SettingsTab::Account {
+                self.settings_tab = pages::SettingsTab::default();
+            }
             self.settings_query.clear();
             return;
         }
         self.settings_open = false;
+        self.account_open = false;
         if page == self.page {
             // Clicking the page you're on refreshes it.
             self.refresh();
@@ -1458,6 +1464,8 @@ impl App {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
+        } else if self.account_open {
+            self.account_open = false;
         } else if self.settings_open {
             self.settings_open = false;
         } else if let Some(p) = self.back.pop() {
@@ -2345,12 +2353,12 @@ impl eframe::App for App {
         // opening over it closes it.
         if self.np_open {
             self.settings_open = false;
+            self.account_open = false;
         }
         let settings_region = if phone {
-            let bot_pad = if ins.ime > 10.0 { ins.ime } else { self.bottom_chrome_height(&ctx) };
             egui::Rect::from_min_max(
-                egui::pos2(screen.left(), screen.top() + ins.top),
-                egui::pos2(screen.right(), (screen.bottom() - bot_pad).max(screen.top() + ins.top + 180.0)),
+                screen.min,
+                egui::pos2(screen.right(), (screen.bottom() - ins.ime).max(screen.top() + ins.top + 180.0)),
             )
         } else {
             let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() + if cfg!(target_os = "android") { ins.bottom } else { 0.0 } };
@@ -2361,6 +2369,7 @@ impl eframe::App for App {
             )
         };
         pages::settings_sheet(self, &ctx, settings_region);
+        pages::account_sheet(self, &ctx, settings_region);
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);

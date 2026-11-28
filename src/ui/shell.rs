@@ -550,8 +550,14 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.multiply_opacity(2.0 * t - 1.0);
                     nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut go_to);
                     if go_to.is_some() {
-                        app.settings_tab = super::pages::SettingsTab::Account;
-                        app.settings_page = true;
+                        if cfg!(target_os = "android") {
+                            go_to = None;
+                            app.settings_open = false;
+                            app.account_open = true;
+                        } else {
+                            app.settings_tab = super::pages::SettingsTab::Account;
+                            app.settings_page = true;
+                        }
                     }
                 }
             });
@@ -1170,6 +1176,7 @@ fn phone_top_bar(app: &mut App, ui: &mut Ui) {
             let avatar_r = Rect::from_center_size(r.center(), Vec2::splat(30.0));
             account_button(app, ui, avatar_r, resp, 15.0);
             if icon_button(ui, icon::SETTINGS, 19.0, crate::tr!("settings-title"), app.settings_open).clicked() {
+                app.account_open = false;
                 app.settings_page = false;
                 app.actions.push(Action::Go(Page::Settings));
             }
@@ -1208,9 +1215,14 @@ fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, rad
         icon_at(ui, r.center(), icon::USER, 18.0 * scale.max(0.75), theme::text_dim());
     }
     if resp.clicked() {
-        app.settings_tab = super::pages::SettingsTab::Account;
-        app.settings_page = true;
-        app.actions.push(Action::Go(Page::Settings));
+        if cfg!(target_os = "android") {
+            app.settings_open = false;
+            app.account_open = true;
+        } else {
+            app.settings_tab = super::pages::SettingsTab::Account;
+            app.settings_page = true;
+            app.actions.push(Action::Go(Page::Settings));
+        }
     }
 }
 

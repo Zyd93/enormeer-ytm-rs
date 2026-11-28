@@ -1873,9 +1873,10 @@ impl SettingsTab {
     ];
 
     /// Whether this phone or computer has it. Android has no Discord status to set, no
-    /// app icon to switch, and picture-in-picture rather than the mini player's styles.
+    /// app icon to switch, and picture-in-picture rather than the mini player's styles;
+    /// Account lives in its own sheet under the profile avatar.
     fn shown(self) -> bool {
-        !(cfg!(target_os = "android") && matches!(self, Self::Discord | Self::AppIcon | Self::Mini))
+        !(cfg!(target_os = "android") && matches!(self, Self::Discord | Self::AppIcon | Self::Mini | Self::Account))
     }
 
     /// The categories under their group's heading.
@@ -2012,16 +2013,20 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
     if e <= 0.001 {
-        // Opened again, a narrow window starts at the list of categories.
-        app.settings_page = false;
+        if !app.settings_open {
+            // Opened again, a narrow window starts at the list of categories.
+            app.settings_page = false;
+        }
         return;
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
+    let phone = super::phone::is_phone(ctx);
+    let ins = super::phone::insets(ctx);
     let narrow = region.width() < SETTINGS_NARROW;
-    // Clear of the window's own buttons, which stay over it. On phones, `region` is already
-    // inset below the status bar.
-    let top = if super::phone::is_phone(ctx) { 0.0 } else if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    // Clear of the window's own buttons, which stay over it. On phones, the sheet covers
+    // the full screen and pads its own header below the status bar.
+    let top = if phone { 0.0 } else if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
     let sheet = if narrow {
         region.with_min_y(region.top() + top)
     } else {
@@ -2040,26 +2045,28 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
+        let radius = if phone { egui::CornerRadius::ZERO } else if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
         let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
         ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
+        let head_top = sheet.top() + if phone { ins.top } else { 0.0 };
         if narrow {
-            settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
-            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
-            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
+            let head_rect = Rect::from_min_size(pos2(sheet.left(), head_top), vec2(sheet.width(), SETTINGS_HEAD));
+            settings_header(app, ui, head_rect, true);
+            ui.painter().hline(sheet.x_range(), head_rect.bottom(), line);
+            let below = sheet.with_min_y(head_rect.bottom() + 1.0);
             if app.settings_page && !filtering() {
                 settings_body(app, ui, below);
             } else {
                 let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 settings_search(app, &mut search);
-                let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
+                let rest = below.with_min_y(search.min_rect().bottom() + 8.0);
                 if filtering() {
                     settings_body(app, ui, rest);
                 } else {
-                    settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
+                    settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(16.0, 0.0)))), true);
                 }
             }
         } else {
@@ -2083,10 +2090,105 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     FILTER.take();
 }
 
+/// Account management sheet opened from the profile avatar: separate from Settings.
+pub(super) fn account_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
+    let e = theme::anim_bool_linear(ctx, "account-sheet", app.account_open, 0.16);
+    if e <= 0.001 {
+        return;
+    }
+    let phone = super::phone::is_phone(ctx);
+    let ins = super::phone::insets(ctx);
+    let top = if phone { 0.0 } else if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    let sheet = if phone {
+        region.with_min_y(region.top() + top)
+    } else {
+        let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
+        Rect::from_center_size(room.center(), room.size().min(vec2(540.0, 480.0)))
+    };
+    let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("account-sheet")));
+    egui::Area::new(egui::Id::unique("account-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
+        ui.set_clip_rect(region);
+        let scrim = ui.allocate_rect(region, Sense::click());
+        ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
+        ui.multiply_opacity(e);
+        let frame = super::notes::surface();
+        let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
+        let radius = if phone { egui::CornerRadius::ZERO } else { frame.corner_radius };
+        let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
+        ui.painter().add(if phone { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
+        ui.interact(sheet, ui.scope_id().with("account-sheet-hit"), Sense::click());
+
+        let line = egui::Stroke::new(1.0, theme::glass(0.07));
+        let head_top = sheet.top() + if phone { ins.top } else { 0.0 };
+        let head_rect = Rect::from_min_size(pos2(sheet.left(), head_top), vec2(sheet.width(), SETTINGS_HEAD));
+        {
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(head_rect.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            row.label(RichText::new(tr!("settings-account")).font(theme::bold(19.0)).color(theme::text()));
+            row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-close"), false).clicked() {
+                    app.account_open = false;
+                }
+            });
+        }
+        ui.painter().hline(sheet.x_range(), head_rect.bottom(), line);
+
+        let body_rect = sheet.with_min_y(head_rect.bottom() + 1.0);
+        let mut column = ui.new_child(egui::UiBuilder::new().max_rect(body_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        column.set_clip_rect(body_rect.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical()
+            .id_salt("account-sheet-body")
+            .auto_shrink(false)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show(&mut column, |ui| {
+                let side_pad = if phone { 16 } else { 24 };
+                egui::Frame::new().inner_margin(egui::Margin { left: side_pad, right: side_pad, top: 18, bottom: (ins.bottom as i8 + 24).max(24) }).show(ui, |ui| {
+                    // Profile card at the top.
+                    let card_w = ui.available_width();
+                    let (card_r, _) = ui.allocate_exact_size(vec2(card_w, 72.0), Sense::hover());
+                    ui.painter().rect_filled(card_r, 14.0, theme::glass(0.05));
+                    ui.painter().rect_stroke(card_r, 14.0, egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
+                    let av_r = Rect::from_center_size(pos2(card_r.left() + 36.0, card_r.center().y), Vec2::splat(44.0));
+                    if app.logged_in {
+                        ui.painter().circle_filled(av_r.center(), 22.0, theme::lerp_color(app.accent_color(), Color32::BLACK, 0.35));
+                        if let Some(avatar) = &app.account_avatar {
+                            widgets::paint_remote(ui, avatar, av_r, 22.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                        } else {
+                            let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?');
+                            ui.painter().text(av_r.center(), Align2::CENTER_CENTER, initial, theme::bold(18.0), Color32::WHITE);
+                        }
+                    } else {
+                        ui.painter().circle_filled(av_r.center(), 22.0, theme::glass(0.10));
+                        widgets::icon_at(ui, av_r.center(), icon::CIRCLE_USER, 22.0, theme::text_dim());
+                    }
+                    let text_x = av_r.right() + 14.0;
+                    let text_w = (card_r.right() - 16.0 - text_x).max(60.0);
+                    let heading = if app.logged_in {
+                        app.account_name.as_deref().unwrap_or("YouTube Music").to_owned()
+                    } else {
+                        tr!("settings-not-signed-in").to_owned()
+                    };
+                    let sub = if app.logged_in {
+                        if cfg!(windows) { tr!("settings-signed-in-desc") } else { tr!("settings-signed-in-desc-system") }
+                    } else {
+                        tr!("settings-not-signed-in-desc")
+                    };
+                    widgets::text_at_elided(ui, pos2(text_x, card_r.center().y - 17.0), &heading, theme::semibold(16.0), theme::text(), text_w);
+                    widgets::text_at_elided(ui, pos2(text_x, card_r.center().y + 4.0), sub, theme::regular(12.5), theme::text_dim(), text_w);
+                    ui.add_space(10.0);
+                    settings_account(app, ui);
+                });
+            });
+        if scrim.clicked() {
+            app.account_open = false;
+        }
+    });
+}
+
 /// Above what's on show: where it is, and what closes it. A restart that settings changed
 /// here are waiting on is a button in it, so nothing on the page moves for it.
 fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 16.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let page = if filtering() { tr!("settings-search-results") } else { app.settings_tab.label() };
     if !narrow {
         row.label(RichText::new(tr!("settings-title")).font(theme::regular(14.5)).color(theme::text_dim()));
@@ -2099,7 +2201,6 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
         }
         row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
     } else {
-        row.add_space(6.0);
         row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
     }
     row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2163,9 +2264,16 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     }
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
-    area.show_viewport(&mut column, |ui, viewport| {
+    let bars = if super::phone::is_phone(column.ctx()) {
+        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+    } else {
+        egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+    };
+    let phone = super::phone::is_phone(column.ctx());
+    let ins = super::phone::insets(column.ctx());
+    area.scroll_bar_visibility(bars).show_viewport(&mut column, |ui, viewport| {
         let w = ui.available_width();
-        let col = (w - 48.0).clamp(0.0, SETTINGS_COLUMN);
+        let col = (w - if phone { 32.0 } else { 48.0 }).clamp(0.0, SETTINGS_COLUMN);
         let side = ((w - col) / 2.0).min(127.0) as i8;
         egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
             ui.set_width(col);
@@ -2182,7 +2290,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                 FILTER.with_borrow_mut(|f| f.tab = app.settings_tab.label());
                 settings_tab(app, ui, app.settings_tab);
             }
-            ui.add_space(32.0);
+            ui.add_space(if phone { ins.bottom + 28.0 } else { 32.0 });
         });
         // A search's results follow what's typed.
         if !filtering() {
@@ -2289,19 +2397,30 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
     let accent = app.accent_color();
     let mut pick = None;
-    egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
+    let ins = super::phone::insets(ui.ctx());
+    let bars = if chevrons {
+        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+    } else {
+        egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+    };
+    egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).scroll_bar_visibility(bars).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = if chevrons { 3.0 } else { 2.0 };
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
-            ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
-            for &tab in tabs.iter().filter(|t| t.shown()) {
+            let visible: Vec<_> = tabs.iter().copied().filter(|t| t.shown()).collect();
+            if visible.is_empty() {
+                continue;
+            }
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 22.0 } else { 34.0 }), Sense::hover());
+            let gx = rect.left() + if chevrons { 4.0 } else { 10.0 };
+            ui.painter().text(pos2(gx, rect.bottom() - 6.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
+            for tab in visible {
                 let selected = !chevrons && !filtering() && tab == app.settings_tab;
                 if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
                     pick = Some(tab);
                 }
             }
         }
-        ui.add_space(10.0);
+        ui.add_space(if chevrons { ins.bottom + 24.0 } else { 10.0 });
     });
     if let Some(t) = pick {
         settings_open(app, t);
@@ -2309,55 +2428,59 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
 }
 
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 46.0 } else { 32.0 }), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     if h + s > 0.0 {
-        ui.painter().rect_filled(rect, 8.0, theme::glass(0.05 * h + 0.09 * s));
+        ui.painter().rect_filled(rect, 10.0, theme::glass(0.05 * h + 0.09 * s));
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
-    tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
+    let icon_x = rect.left() + if chevron { 16.0 } else { 20.0 };
+    let text_x = rect.left() + if chevron { 42.0 } else { 40.0 };
+    tab.paint_icon(ui, pos2(icon_x, rect.center().y), if chevron { 18.0 } else { 16.0 }, theme::lerp_color(color, accent, s));
     let label = ui.painter().with_clip_rect(rect.shrink(2.0).intersect(ui.clip_rect()));
-    label.text(pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, tab.label(), theme::semibold(13.5), color);
+    label.text(pos2(text_x, rect.center().y), Align2::LEFT_CENTER, tab.label(), theme::semibold(if chevron { 15.0 } else { 13.5 }), color);
     if chevron {
-        widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHEVRON_RIGHT, 15.0, theme::text_faint());
+        widgets::icon_at(ui, pos2(rect.right() - 12.0, rect.center().y), icon::CHEVRON_RIGHT, 16.0, theme::text_faint());
     }
     resp
 }
 
 fn settings_search(app: &mut App, ui: &mut Ui) {
-    let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
+    let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+    let h = if touch { 42.0 } else { SETTINGS_SEARCH_H };
+    let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
-    ui.painter().rect_filled(rect, 9.0, theme::glass(0.07));
-    widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
+    ui.painter().rect_filled(rect, if touch { 12.0 } else { 9.0 }, theme::glass(0.07));
+    widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, if touch { 16.0 } else { 14.0 }, theme::text_dim());
     let clearable = !app.settings_query.is_empty();
-    let end = rect.right() - if clearable { 32.0 } else { 34.0 };
-    let inner = Rect::from_min_max(pos2(rect.left() + 31.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
+    let end = rect.right() - if clearable { 36.0 } else if touch { 14.0 } else { 34.0 };
+    let inner = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
     let edit = ui.put(
         inner,
         egui::TextEdit::singleline(&mut app.settings_query)
             .id(egui::Id::unique("settings-search"))
             .hint_text(widgets::ui_text(tr!("settings-search-box"), egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
-            .font(theme::regular(13.5))
+            .font(theme::regular(if touch { 14.5 } else { 13.5 }))
             .frame(egui::Frame::NONE)
             .align(Align2::LEFT_CENTER)
             .desired_width(inner.width()),
     );
     if clearable {
-        let x = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), Vec2::splat(24.0));
+        let x = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(28.0));
         let resp = named(ui.interact(x, ui.scope_id().with("settings-clear"), Sense::click()), tr!("settings-clear")).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
         if h > 0.0 {
             ui.painter().circle_filled(x.center(), 12.0, theme::glass(0.10 * h));
         }
-        widgets::icon_at(ui, x.center(), icon::X, 13.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
+        widgets::icon_at(ui, x.center(), icon::X, 14.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
         if resp.clicked() {
             app.settings_query.clear();
             edit.request_focus();
         }
-    } else if !edit.has_focus() {
-        // `/` goes to the search box, as on the web.
+    } else if !touch && !edit.has_focus() {
+        // `/` goes to the search box, as on the web (desktop only).
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
         ui.painter().rect_stroke(key, 4.0, egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
         ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
@@ -4134,9 +4257,15 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         widgets::menu_body(ui, width);
         // As tall as what's in it: it scrolls only past what the window has room for.
-        let room = ui.ctx().content_rect().height() - 140.0;
-        dropdown_list(ui, room.max(200.0), |ui| {
-            super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
+        let phone = super::phone::is_phone(ui.ctx());
+        let ins = super::phone::insets(ui.ctx());
+        let room = if phone {
+            (ui.ctx().content_rect().height() - ins.top - ins.bottom - 200.0).max(180.0)
+        } else {
+            (ui.ctx().content_rect().height() - 140.0).max(200.0)
+        };
+        dropdown_list(ui, room, |ui| {
+            super::nowplaying::menu_caption(ui, if cfg!(target_os = "android") { tr!("nav-on-this-phone") } else { tr!("settings-this-computer") });
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
             if option_row_marked(ui, system_default(), speaker, app.destination == Destination::Local(None)).clicked() {
@@ -4524,7 +4653,11 @@ fn dropdown_list(ui: &mut Ui, max_height: f32, add: impl FnOnce(&mut Ui)) {
     let scroll = &mut ui.spacing_mut().scroll;
     scroll.bar_width = 6.0;
     let gutter = scroll.bar_width + scroll.bar_outer_margin + 2.0;
-    let out = egui::ScrollArea::vertical().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
+    let out = egui::ScrollArea::vertical()
+        .max_height(max_height)
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+        .show(ui, |ui| {
         if overflows {
             ui.set_max_width(ui.available_width() - gutter);
         }

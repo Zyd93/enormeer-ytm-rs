@@ -18,7 +18,10 @@ import java.util.List;
  * playback session's controls. The lists come from the app as it runs (Bridge.autoLists).
  */
 public class AutoService extends MediaBrowserService {
-    static volatile String lists = "{}";
+    static volatile String lists = null;
+    /** The one Android Auto (or another browser) is connected to, if any. */
+    static volatile AutoService running;
+    static final String CACHE = "auto-lists.json";
     static final String[][] ROOTS = {{"queue", "Up next"}, {"downloads", "Downloads"}, {"phone", "On this phone"}};
 
     @Override
@@ -26,6 +29,21 @@ public class AutoService extends MediaBrowserService {
         super.onCreate();
         PlaybackService.ensureSession(this);
         setSessionToken(PlaybackService.session.getSessionToken());
+        running = this;
+        // Started by the car with the app not running: the lists it last had.
+        if (lists == null) {
+            try {
+                lists = new String(java.nio.file.Files.readAllBytes(new java.io.File(getFilesDir(), CACHE).toPath()), "UTF-8");
+            } catch (Exception e) {
+                lists = "{}";
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (running == this) running = null;
+        super.onDestroy();
     }
 
     @Override
@@ -43,7 +61,7 @@ public class AutoService extends MediaBrowserService {
             }
         } else {
             try {
-                JSONArray songs = new JSONObject(lists).optJSONArray(parentId);
+                JSONArray songs = new JSONObject(lists == null ? "{}" : lists).optJSONArray(parentId);
                 for (int i = 0; songs != null && i < songs.length(); i++) {
                     JSONObject s = songs.getJSONObject(i);
                     MediaDescription.Builder d = new MediaDescription.Builder()
@@ -62,6 +80,22 @@ public class AutoService extends MediaBrowserService {
 
     /** New lists from the app: browsers showing them load them again. */
     static void update(String json) {
+        if (json.equals(lists)) return;
         lists = json;
+        android.content.Context c = PlaybackService.app != null ? PlaybackService.app : MainActivity.current;
+        if (c != null) {
+            new Thread(() -> {
+                try {
+                    java.nio.file.Files.write(new java.io.File(c.getFilesDir(), CACHE).toPath(), json.getBytes("UTF-8"));
+                } catch (Exception ignored) {
+                }
+            }, "auto-lists").start();
+        }
+        AutoService s = running;
+        if (s != null) {
+            PlaybackService.ui.post(() -> {
+                for (String[] r : ROOTS) s.notifyChildrenChanged(r[0]);
+            });
+        }
     }
 }

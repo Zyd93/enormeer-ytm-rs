@@ -44,6 +44,58 @@ public final class Bridge {
     static native void nativeInstallFailed(String why);
     static native void nativeAutoPlay(String mediaId);
 
+    /**
+     * Whether the app's native side is loaded in this process. Android can start the
+     * process for a media button, the widget or Android Auto alone, without the app: the
+     * native methods aren't there then (UnsatisfiedLinkError).
+     */
+    static volatile boolean ready;
+    /** Songs picked in Android Auto before the app was running: handed over when it is. */
+    static final java.util.List<String> pendingAutoPlay = new java.util.ArrayList<>();
+
+    /** A media control (see nativeMediaEvent); with the app not running, play opens it. */
+    static void media(int kind, long arg) {
+        if (ready) nativeMediaEvent(kind, arg);
+        else if (kind == 0 || kind == 2) openApp();
+    }
+
+    static void tray(int what) {
+        if (ready) nativeTray(what);
+        else if (what == 1) openApp();
+    }
+
+    static void autoPlay(String mediaId) {
+        if (ready) {
+            nativeAutoPlay(mediaId);
+            return;
+        }
+        synchronized (pendingAutoPlay) { pendingAutoPlay.add(mediaId); }
+        openApp();
+    }
+
+    /** The library just loaded: what came in before. */
+    static void loaded() {
+        ready = true;
+        synchronized (pendingAutoPlay) {
+            for (String id : pendingAutoPlay) nativeAutoPlay(id);
+            pendingAutoPlay.clear();
+        }
+    }
+
+    /** Starts the app (Android may not allow it from the background; nothing happens then). */
+    static void openApp() {
+        Context c = PlaybackService.app;
+        if (c == null) return;
+        try {
+            c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    public static void streaming(Object passed, String on) {
+        PlaybackService.streaming = "1".equals(on);
+    }
+
     static void ok(int id, String value) { nativeAnswer(id, 0, value); }
     static void cancelled(int id) { nativeAnswer(id, 1, null); }
     static void failed(int id, String why) { nativeAnswer(id, 2, why); }

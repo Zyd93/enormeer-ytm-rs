@@ -192,3 +192,7 @@ rquickjs-sys = { path = "vendor/rquickjs-sys" }
 # background), so the next song starts and the media buttons work: see the ytm-rs notes
 # in vendor/eframe/src/native/run.rs and glow_integration.rs.
 eframe = { path = "vendor/eframe" }
+# android-activity keeping the app running when Android destroys its activity in the
+# background (and the next activity taking it over), rather than waiting on the main
+# thread for the app to end, which froze it: see "ytm-rs" in its native_activity/glue.rs.
+android-activity = { path = "vendor/android-activity" }

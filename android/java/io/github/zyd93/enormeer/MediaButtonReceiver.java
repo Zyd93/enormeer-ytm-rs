@@ -11,6 +11,7 @@ public class MediaButtonReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
         if (key == null || key.getAction() != KeyEvent.ACTION_DOWN) return;
+        if (PlaybackService.app == null) PlaybackService.app = context.getApplicationContext();
         PlaybackService.mediaKey(key.getKeyCode());
     }
 }

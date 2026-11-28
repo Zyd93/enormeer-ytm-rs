@@ -32,6 +32,8 @@ public class MainActivity extends NativeActivity {
         // NativeActivity opens the library itself (dlopen), which Java's native method
         // lookup doesn't see: load it through Java too (the same library, opened once).
         System.loadLibrary("ytm_rs");
+        Bridge.loaded();
+        PlayerWidget.update(this);
         current = this;
         launchUri = uriOf(getIntent());
         super.onCreate(savedInstanceState);
@@ -69,18 +71,23 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    /** Mobile data or Wi-Fi, as it changes: downloads and quality follow (src/network.rs). */
+    static android.net.ConnectivityManager.NetworkCallback network;
+
+    /**
+     * Mobile data or Wi-Fi, now and as it changes: downloads and quality follow
+     * (src/network.rs). Once for the process: the app outlives its activities.
+     */
     void watchNetwork() {
-        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-        cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getApplicationContext().getSystemService(CONNECTIVITY_SERVICE);
+        Bridge.nativeNetwork(cm.isActiveNetworkMetered());
+        if (network != null) return;
+        network = new android.net.ConnectivityManager.NetworkCallback() {
             @Override
             public void onCapabilitiesChanged(android.net.Network n, android.net.NetworkCapabilities caps) {
-                try {
-                    Bridge.nativeNetwork(!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
-                } catch (UnsatisfiedLinkError ignored) {
-                }
+                Bridge.nativeNetwork(!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
             }
-        });
+        };
+        cm.registerDefaultNetworkCallback(network);
     }
 
     /** Background update checks: none any more (the app checks itself when open). */

@@ -91,7 +91,11 @@ public class PlaybackService extends Service {
             }
             if (s == 2 && running == null) {
                 Intent i = new Intent(c, PlaybackService.class);
-                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+                } catch (RuntimeException e) {
+                    android.util.Log.w("enormeer", "playback service: " + e);
+                }
             } else {
                 refresh();
             }
@@ -119,13 +123,13 @@ public class PlaybackService extends Service {
 
     static void mediaKey(int code) {
         switch (code) {
-            case KeyEvent.KEYCODE_MEDIA_PLAY: Bridge.nativeMediaEvent(0, 0); break;
-            case KeyEvent.KEYCODE_MEDIA_PAUSE: Bridge.nativeMediaEvent(1, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY: Bridge.media(0, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: Bridge.media(1, 0); break;
             case KeyEvent.KEYCODE_HEADSETHOOK:
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: Bridge.nativeMediaEvent(2, 0); break;
-            case KeyEvent.KEYCODE_MEDIA_NEXT: Bridge.nativeMediaEvent(3, 0); break;
-            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: Bridge.nativeMediaEvent(4, 0); break;
-            case KeyEvent.KEYCODE_MEDIA_STOP: Bridge.nativeMediaEvent(5, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: Bridge.media(2, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_NEXT: Bridge.media(3, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: Bridge.media(4, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_STOP: Bridge.media(5, 0); break;
             default: break;
         }
     }
@@ -138,19 +142,19 @@ public class PlaybackService extends Service {
         session = new MediaSession(app, "ytm-rs");
         watchOutputs(app);
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { Bridge.nativeMediaEvent(0, 0); }
-            @Override public void onPause() { Bridge.nativeMediaEvent(1, 0); }
-            @Override public void onSkipToNext() { Bridge.nativeMediaEvent(3, 0); }
-            @Override public void onSkipToPrevious() { Bridge.nativeMediaEvent(4, 0); }
-            @Override public void onStop() { Bridge.nativeMediaEvent(1, 0); }
-            @Override public void onSeekTo(long pos) { Bridge.nativeMediaEvent(6, pos); }
+            @Override public void onPlay() { Bridge.media(0, 0); }
+            @Override public void onPause() { Bridge.media(1, 0); }
+            @Override public void onSkipToNext() { Bridge.media(3, 0); }
+            @Override public void onSkipToPrevious() { Bridge.media(4, 0); }
+            @Override public void onStop() { Bridge.media(1, 0); }
+            @Override public void onSeekTo(long pos) { Bridge.media(6, pos); }
             // Android Auto: a song picked from Up next, Downloads or On this phone.
-            @Override public void onPlayFromMediaId(String mediaId, android.os.Bundle extras) { Bridge.nativeAutoPlay(mediaId); }
-            @Override public void onFastForward() { Bridge.nativeMediaEvent(7, 10_000); }
-            @Override public void onRewind() { Bridge.nativeMediaEvent(8, 10_000); }
+            @Override public void onPlayFromMediaId(String mediaId, android.os.Bundle extras) { Bridge.autoPlay(mediaId); }
+            @Override public void onFastForward() { Bridge.media(7, 10_000); }
+            @Override public void onRewind() { Bridge.media(8, 10_000); }
             @Override public void onCustomAction(String action, android.os.Bundle extras) {
-                if ("shuffle".equals(action)) Bridge.nativeMediaEvent(9, shuffleOn ? 0 : 1);
-                else if ("repeat".equals(action)) Bridge.nativeMediaEvent(10, (repeatMode + 1) % 3);
+                if ("shuffle".equals(action)) Bridge.media(9, shuffleOn ? 0 : 1);
+                else if ("repeat".equals(action)) Bridge.media(10, (repeatMode + 1) % 3);
             }
             @Override public boolean onMediaButtonEvent(Intent intent) {
                 KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
@@ -176,11 +180,11 @@ public class PlaybackService extends Service {
             @Override
             public void onReceive(Context context, Intent intent) {
                 switch (intent.getIntExtra("what", -1)) {
-                    case 0: Bridge.nativeMediaEvent(4, 0); break;
-                    case 1: Bridge.nativeMediaEvent(2, 0); break;
-                    case 2: Bridge.nativeMediaEvent(3, 0); break;
-                    case 3: Bridge.nativeTray(1); break;
-                    case 4: Bridge.nativeTray(2); break;
+                    case 0: Bridge.media(4, 0); break;
+                    case 1: Bridge.media(2, 0); break;
+                    case 2: Bridge.media(3, 0); break;
+                    case 3: Bridge.tray(1); break;
+                    case 4: Bridge.tray(2); break;
                     default: break;
                 }
             }
@@ -219,17 +223,19 @@ public class PlaybackService extends Service {
         new Thread(() -> {
             Bitmap bmp = null;
             try {
+                byte[] data = null;
                 if (url.startsWith("localcover:")) {
                     String path = Bridge.localCover(null, url.substring("localcover:".length()));
-                    if (path != null) bmp = BitmapFactory.decodeFile(path);
+                    if (path != null) data = java.nio.file.Files.readAllBytes(new java.io.File(path).toPath());
                 } else if (url.startsWith("http")) {
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(10_000);
                     conn.setReadTimeout(15_000);
-                    try (InputStream in = conn.getInputStream()) { bmp = BitmapFactory.decodeStream(in); }
+                    try (InputStream in = conn.getInputStream()) { data = readAll(in); }
                 } else {
-                    bmp = BitmapFactory.decodeFile(url.startsWith("file://") ? url.substring(7) : url);
+                    data = java.nio.file.Files.readAllBytes(new java.io.File(url.startsWith("file://") ? url.substring(7) : url).toPath());
                 }
+                if (data != null) bmp = decodeSmall(data);
             } catch (Exception ignored) {
             }
             final Bitmap got = bmp;
@@ -241,6 +247,37 @@ public class PlaybackService extends Service {
             });
         }, "cover-art").start();
     }
+
+    /** Covers go to the notification, lock screen and widget over Binder (1 MB at most):
+     *  at most ART_PX across, which is all they show anyway. */
+    static final int ART_PX = 512;
+
+    static Bitmap decodeSmall(byte[] data) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        int sample = 1;
+        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= ART_PX) sample *= 2;
+        o = new BitmapFactory.Options();
+        o.inSampleSize = sample;
+        Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        if (b == null) return null;
+        int big = Math.max(b.getWidth(), b.getHeight());
+        if (big <= ART_PX) return b;
+        float k = ART_PX / (float) big;
+        return Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true);
+    }
+
+    static byte[] readAll(InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[1 << 15];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    /** What the app is playing from: the Wi-Fi lock is only for streaming. */
+    static volatile boolean streaming = true;
 
     static PendingIntent action(int what) {
         Intent i = new Intent(ACTION).setPackage(app.getPackageName()).putExtra("what", what);
@@ -257,7 +294,6 @@ public class PlaybackService extends Service {
             .setSubText(album.isEmpty() ? null : album)
             .setLargeIcon(art)
             .setContentIntent(session.getController().getSessionActivity())
-            .setDeleteIntent(action(1))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setShowWhen(false)
@@ -268,8 +304,6 @@ public class PlaybackService extends Service {
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_search, "Recognize song", action(3)).build())
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Quit", action(4)).build())
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
-        // Swiping away a paused song's notification doesn't play it: only the button does.
-        b.setDeleteIntent(null);
         return b.build();
     }
 
@@ -301,22 +335,34 @@ public class PlaybackService extends Service {
             KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
             if (key != null && key.getAction() == KeyEvent.ACTION_DOWN) mediaKey(key.getKeyCode());
         }
-        Notification n = build();
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        else startForeground(NOTIFICATION, n);
+        foreground();
         onPlayingChanged(state == 2);
         return START_NOT_STICKY;
     }
 
-    void onPlayingChanged(boolean playing) {
-        if (playing) {
-            wake.acquire(6 * 60 * 60 * 1000L);
-            wifi.acquire();
-            requestFocus();
-            listenNoisy(true);
-            Notification n = build();
+    /** Android 12+ can refuse a foreground service started from the background: the
+     *  notification is shown anyway, rather than the app crashing. */
+    private void foreground() {
+        Notification n = build();
+        try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             else startForeground(NOTIFICATION, n);
+        } catch (RuntimeException e) {
+            android.util.Log.w("enormeer", "startForeground: " + e);
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION, n);
+        }
+    }
+
+    void onPlayingChanged(boolean playing) {
+        if (playing) {
+            // Played again by hand: headphones coming back later aren't a reason to resume.
+            pausedByUnplug = 0;
+            wake.acquire(6 * 60 * 60 * 1000L);
+            if (streaming) wifi.acquire();
+            else if (wifi.isHeld()) wifi.release();
+            requestFocus();
+            listenNoisy(true);
+            foreground();
         } else {
             if (wake.isHeld()) wake.release();
             if (wifi.isHeld()) wifi.release();
@@ -331,14 +377,14 @@ public class PlaybackService extends Service {
         switch (change) {
             case AudioManager.AUDIOFOCUS_LOSS:
                 resumeOnGain = false;
-                Bridge.nativeMediaEvent(1, 0);
+                Bridge.media(1, 0);
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
                 resumeOnGain = state == 2;
-                Bridge.nativeMediaEvent(1, 0);
+                Bridge.media(1, 0);
                 break;
             case AudioManager.AUDIOFOCUS_GAIN:
-                if (resumeOnGain) Bridge.nativeMediaEvent(0, 0);
+                if (resumeOnGain) Bridge.media(0, 0);
                 resumeOnGain = false;
                 break;
             default:
@@ -369,7 +415,7 @@ public class PlaybackService extends Service {
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 pausedByUnplug = SystemClock.elapsedRealtime();
-                Bridge.nativeMediaEvent(1, 0);
+                Bridge.media(1, 0);
             }
         }
     };
@@ -401,7 +447,7 @@ public class PlaybackService extends Service {
                     if (personal) {
                         pausedByUnplug = 0;
                         // A moment for the route to settle, or the first second plays on the speaker.
-                        ui.postDelayed(() -> Bridge.nativeMediaEvent(0, 0), 1500);
+                        ui.postDelayed(() -> Bridge.media(0, 0), 1500);
                         return;
                     }
                 }

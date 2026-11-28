@@ -50,7 +50,12 @@ public class FilesProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         // Writing only for the app's own files (a theme being edited), never shared storage.
         File f = fileOf(uri);
-        boolean own = f.getAbsolutePath().startsWith(getContext().getFilesDir().getAbsolutePath());
+        boolean own;
+        try {
+            own = f.getCanonicalPath().startsWith(getContext().getFilesDir().getCanonicalPath() + File.separator);
+        } catch (java.io.IOException e) {
+            own = false;
+        }
         if (own && mode.contains("w")) return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode));
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }

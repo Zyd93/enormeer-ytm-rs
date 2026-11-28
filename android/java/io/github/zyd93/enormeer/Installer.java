@@ -23,6 +23,16 @@ public final class Installer extends BroadcastReceiver {
     static final String ACTION = "io.github.zyd93.enormeer.INSTALLED";
 
     static void install(Context c, File apk) {
+        // "Install unknown apps" for Enormeer: Android's switch for it first, then Install again.
+        if (Build.VERSION.SDK_INT >= 26 && !c.getPackageManager().canRequestPackageInstalls()) {
+            Bridge.nativeInstallFailed("Allow Enormeer to install updates (the switch that just opened), then tap Install again.");
+            try {
+                c.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (RuntimeException ignored) {
+            }
+            return;
+        }
         try {
             PackageInstaller pi = c.getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);

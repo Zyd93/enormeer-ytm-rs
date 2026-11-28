@@ -313,6 +313,11 @@ pub fn multicast(on: bool) {
     call_void("multicast", &[if on { "1" } else { "0" }]);
 }
 
+/// Whether the song playing streams (the Wi-Fi lock) or plays from a file on the phone.
+pub fn streaming(on: bool) {
+    call_void("streaming", &[if on { "1" } else { "0" }]);
+}
+
 /// Dark icons in the status and navigation bars (over light pages), or light ones.
 pub fn light_bars(light: bool) {
     call_void("lightBars", &[if light { "1" } else { "0" }]);

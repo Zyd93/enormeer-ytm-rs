@@ -57,7 +57,9 @@ final class LyricsOverlay {
     }
 
     /** Shown while it's on, allowed, the app is out of sight and there's a line. */
-    static void sync(Context c) {
+    static void sync(Context any) {
+        // The app's context, never an activity's: the bubble outlives activities.
+        final Context c = any.getApplicationContext();
         UI.post(() -> {
             boolean want = enabled && !appVisible && !line.isEmpty() && allowed(c);
             WindowManager wm = (WindowManager) c.getApplicationContext().getSystemService(Context.WINDOW_SERVICE);
@@ -84,7 +86,10 @@ final class LyricsOverlay {
                     Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
                 params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-                params.y = (int) (120 * c.getResources().getDisplayMetrics().density);
+                // Where it was dragged last time.
+                android.content.SharedPreferences prefs = c.getSharedPreferences("app", Context.MODE_PRIVATE);
+                params.x = prefs.getInt("lyrics_x", 0);
+                params.y = prefs.getInt("lyrics_y", (int) (120 * c.getResources().getDisplayMetrics().density));
                 view.setOnTouchListener(new android.view.View.OnTouchListener() {
                     float downY, startY, downX, startX;
                     long downAt;
@@ -98,9 +103,14 @@ final class LyricsOverlay {
                             case MotionEvent.ACTION_MOVE:
                                 params.y = (int) (startY + e.getRawY() - downY);
                                 params.x = (int) (startX + e.getRawX() - downX);
-                                wm.updateViewLayout(view, params);
+                                try {
+                                    wm.updateViewLayout(view, params);
+                                } catch (RuntimeException ignored) {
+                                }
                                 return true;
                             case MotionEvent.ACTION_UP:
+                                c.getSharedPreferences("app", Context.MODE_PRIVATE).edit()
+                                    .putInt("lyrics_x", params.x).putInt("lyrics_y", params.y).apply();
                                 if (e.getEventTime() - downAt < 250 && Math.abs(e.getRawY() - downY) < 20) {
                                     c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
                                 }
@@ -110,9 +120,18 @@ final class LyricsOverlay {
                         }
                     }
                 });
-                wm.addView(view, params);
+                try {
+                    wm.addView(view, params);
+                } catch (RuntimeException e) {
+                    // The permission taken back, or no window to show over.
+                    android.util.Log.w("enormeer", "floating lyrics: " + e);
+                    view = null;
+                }
             } else if (!want && view != null) {
-                wm.removeView(view);
+                try {
+                    wm.removeView(view);
+                } catch (RuntimeException ignored) {
+                }
                 view = null;
             }
         });

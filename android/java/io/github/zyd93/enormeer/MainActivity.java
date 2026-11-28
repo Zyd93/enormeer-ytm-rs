@@ -59,6 +59,7 @@ public class MainActivity extends NativeActivity {
 
         watchNetwork();
         Backup.offer(this);
+        CrashReport.offer(this);
         updates();
         if (Build.VERSION.SDK_INT <= 28) {
             Bridge.permission(this, "android.permission.WRITE_EXTERNAL_STORAGE");

@@ -39,6 +39,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
+        android:name=".App"
         android:label="Enormeer"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"

@@ -56,13 +56,35 @@ fn android_main(app: AndroidApp) {
             .with_tag("ytm-rs")
             .with_filter(android_logger::FilterBuilder::new().parse("warn,ytm_rs=info").build()),
     );
+    let files = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp/ytm-rs"));
+    // Panics go to the log and to crash/rust-panics.txt, which the next start offers to
+    // send (CrashReport.java). Kept short: the newest ones, 64 KB at most.
+    let panics = files.join("crash").join("rust-panics.txt");
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("thread '{}' {info}", std::thread::current().name().unwrap_or("<unnamed>"));
+        let thread = std::thread::current().name().unwrap_or("<unnamed>").to_owned();
+        log::error!("thread '{thread}' {info}");
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let entry = format!(
+            "== Rust panic, {} {}, unix time {when}\nthread '{thread}' {info}\n{}\n\n",
+            crate::APP_NAME,
+            env!("CARGO_PKG_VERSION"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        let old = std::fs::read_to_string(&panics).unwrap_or_default();
+        let mut text = old + &entry;
+        if text.len() > 64 * 1024 {
+            let cut = text.len() - 64 * 1024;
+            let cut = (cut..text.len()).find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+            text = text[cut..].to_owned();
+        }
+        if let Some(dir) = panics.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&panics, text);
         default(info);
     }));
 
-    let files = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp/ytm-rs"));
     let cache = files.parent().map(|p| p.join("cache")).unwrap_or_else(|| files.join("cache"));
     let _ = std::fs::create_dir_all(&files);
     let _ = std::fs::create_dir_all(&cache);

@@ -551,9 +551,12 @@ impl<T: 'static> EventLoop<T> {
 
         self.pending_redraw |= self.redraw_flag.get_and_reset();
 
+        // ytm-rs: the app's own events (a media button reaching eframe) are handled with no
+        // window too, in the background; only redraws need one. Ignoring them left the app
+        // deaf to the media controls once nothing kept a timer running (paused).
+        let visible = self.running || self.android_app.native_window().is_some();
         timeout =
-            if (self.running || self.android_app.native_window().is_some())
-                && (self.pending_redraw || self.user_events_receiver.has_incoming())
+            if (visible && self.pending_redraw) || self.user_events_receiver.has_incoming()
             {
                 // If we already have work to do then we don't want to block on the next poll
                 Some(Duration::ZERO)
@@ -584,9 +587,8 @@ impl<T: 'static> EventLoop<T> {
                     // a wake up here so we can ignore the wake up if there are no events/requests.
                     // We also ignore wake ups while suspended.
                     self.pending_redraw |= self.redraw_flag.get_and_reset();
-                    if !(self.running || self.android_app.native_window().is_some())
-                        || (!self.pending_redraw && !self.user_events_receiver.has_incoming())
-                    {
+                    let visible = self.running || self.android_app.native_window().is_some();
+                    if !(visible && self.pending_redraw) && !self.user_events_receiver.has_incoming() {
                         return;
                     }
                 },

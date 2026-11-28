@@ -238,8 +238,9 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
-        // Closed by the person (swiped from Recents), not Android making room: quit.
-        if (isFinishing() && !isChangingConfigurations()) Bridge.closedByUser();
+        // Swiped from Recents: the app plays on from the notification (its ✕ quits), but
+        // with nothing playing or paused there's nothing to keep: it quits.
+        if (isFinishing() && !isChangingConfigurations() && PlaybackService.state == 0) Bridge.closedByUser();
         if (current == this) current = null;
         super.onDestroy();
     }

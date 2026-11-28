@@ -100,7 +100,43 @@ public class PlaybackService extends Service {
                 refresh();
             }
             if (running != null && was != s) running.onPlayingChanged(s == 2);
+            if (was != s) idleCheck();
         });
+    }
+
+    // ---- closing by itself: an hour paused with the app out of sight and untouched
+
+    static final long IDLE_CLOSE = 60 * 60 * 1000L;
+    static boolean visible = true;
+    private static final android.app.AlarmManager.OnAlarmListener idleClose = () -> {
+        if (state != 2 && !visible) {
+            android.util.Log.i("enormeer", "an hour paused, unused: closing");
+            Bridge.tray(2);
+        }
+    };
+
+    static void setVisible(boolean on) {
+        ui.post(() -> {
+            visible = on;
+            idleCheck();
+        });
+    }
+
+    /** Any control used (the notification, lock screen, headset, widget): the hour starts over. */
+    static void touched() {
+        ui.post(PlaybackService::idleCheck);
+    }
+
+    /** Paused and out of sight: closing in an hour (starting over); otherwise not. An
+     *  alarm, not a Handler: a Handler's clock stops while the phone sleeps. */
+    static void idleCheck() {
+        if (app == null) return;
+        android.app.AlarmManager am = (android.app.AlarmManager) app.getSystemService(ALARM_SERVICE);
+        am.cancel(idleClose);
+        if (state != 2 && !visible) {
+            am.set(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + IDLE_CLOSE,
+                "enormeer:idle-close", idleClose, ui);
+        }
     }
 
     static void shuffle(boolean on) {
@@ -155,6 +191,7 @@ public class PlaybackService extends Service {
             @Override public void onCustomAction(String action, android.os.Bundle extras) {
                 if ("shuffle".equals(action)) Bridge.media(9, shuffleOn ? 0 : 1);
                 else if ("repeat".equals(action)) Bridge.media(10, (repeatMode + 1) % 3);
+                else if ("close".equals(action)) Bridge.tray(2);
             }
             @Override public boolean onMediaButtonEvent(Intent intent) {
                 KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
@@ -210,10 +247,12 @@ public class PlaybackService extends Service {
         PlaybackState.Builder b = new PlaybackState.Builder()
             .setActions(actions)
             .setState(s, position < 0 ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : position, state == 2 ? 1f : 0f, SystemClock.elapsedRealtime());
+        // The media player (Android 13+) shows two of these next to previous, play and
+        // next: shuffle, and ✕, which closes the app. Repeat stays in the app.
         b.addCustomAction(new PlaybackState.CustomAction.Builder("shuffle", shuffleOn ? "Shuffle on" : "Shuffle off",
             android.R.drawable.ic_menu_rotate).build());
-        b.addCustomAction(new PlaybackState.CustomAction.Builder("repeat", repeatMode == 0 ? "Repeat off" : repeatMode == 1 ? "Repeat one" : "Repeat all",
-            android.R.drawable.ic_menu_revert).build());
+        b.addCustomAction(new PlaybackState.CustomAction.Builder("close", "Close Enormeer",
+            android.R.drawable.ic_menu_close_clear_cancel).build());
         session.setPlaybackState(b.build());
         session.setActive(state != 0);
     }
@@ -319,7 +358,9 @@ public class PlaybackService extends Service {
             .setLargeIcon(art)
             .setContentIntent(session.getController().getSessionActivity())
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(true)
+            // Paused, it can be swiped away, which closes the app (as ✕ does).
+            .setOngoing(playing)
+            .setDeleteIntent(action(4))
             .setShowWhen(false)
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Previous", action(0)).build())
             .addAction(new Notification.Action.Builder(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
@@ -490,9 +531,9 @@ public class PlaybackService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Swiped out of Recents: the app quits (and its audio engine with it).
-        Bridge.closedByUser();
-        stopSelf();
+        // Swiped out of Recents: the music plays on, the player stays in the notifications
+        // (its ✕ quits). With nothing playing or paused there's nothing to keep.
+        if (state == 0) Bridge.closedByUser();
         super.onTaskRemoved(rootIntent);
     }
 

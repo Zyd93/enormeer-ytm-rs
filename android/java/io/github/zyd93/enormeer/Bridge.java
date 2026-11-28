@@ -55,13 +55,22 @@ public final class Bridge {
 
     /** A media control (see nativeMediaEvent); with the app not running, play opens it. */
     static void media(int kind, long arg) {
+        PlaybackService.touched();
         if (ready) nativeMediaEvent(kind, arg);
         else if (kind == 0 || kind == 2) openApp();
     }
 
     static void tray(int what) {
+        PlaybackService.touched();
         if (ready) nativeTray(what);
         else if (what == 1) openApp();
+    }
+
+    /** The app's context, with or without its screen (the app plays on without one). */
+    static Context appContext() {
+        if (PlaybackService.app != null) return PlaybackService.app;
+        Activity a = MainActivity.current;
+        return a == null ? null : a.getApplicationContext();
     }
 
     static void autoPlay(String mediaId) {
@@ -100,6 +109,7 @@ public final class Bridge {
 
     /** The app in sight or not: background work slows down when it isn't. */
     static void visible(boolean on) {
+        PlaybackService.setVisible(on);
         if (ready) nativeVisible(on);
     }
 
@@ -595,32 +605,28 @@ public final class Bridge {
 
     // ---- the media session (vendor/souvlaki/src/platform/android)
     public static void mediaMetadata(Object passed, String title, String artist, String album, String cover, long durationMs) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
-        PlaybackService.metadata(a.getApplicationContext(), title, artist, album, cover, durationMs);
+        Context c = appContext();
+        if (c == null) return;
+        PlaybackService.metadata(c, title, artist, album, cover, durationMs);
     }
 
     public static void mediaPlayback(Object passed, int state, long positionMs) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
-        PlaybackService.playback(a.getApplicationContext(), state, positionMs);
+        Context c = appContext();
+        if (c == null) return;
+        PlaybackService.playback(c, state, positionMs);
     }
 
     public static void mediaShuffle(Object passed, boolean on) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
         PlaybackService.shuffle(on);
     }
 
     public static void mediaRepeat(Object passed, int mode) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
         PlaybackService.repeat(mode);
     }
 
     public static void mediaStop(Object passed) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
-        PlaybackService.stop(a.getApplicationContext());
+        Context c = appContext();
+        if (c == null) return;
+        PlaybackService.stop(c);
     }
 }

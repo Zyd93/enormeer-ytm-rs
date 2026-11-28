@@ -429,6 +429,16 @@ public final class Bridge {
         new Thread(() -> Installer.install(a, new File(path)), "install").start();
     }
 
+    public static void floatingLyrics(Object passed, String on) {
+        final Activity a = MainActivity.current;
+        if (a != null) LyricsOverlay.setEnabled(a, "1".equals(on));
+    }
+
+    public static void lyricLine(Object passed, String text) {
+        final Activity a = MainActivity.current;
+        if (a != null) LyricsOverlay.setLine(a, text);
+    }
+
     public static boolean hasPermission(Object passed, String name) {
         final Activity a = MainActivity.current;
         return a != null && a.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED;

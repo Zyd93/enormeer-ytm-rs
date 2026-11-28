@@ -132,6 +132,22 @@ fn rail(app: &mut App) {
 /// each page it opens; the soft keyboard follows the focused text box.
 #[cfg(target_os = "android")]
 pub fn logic(app: &mut App, ctx: &egui::Context) {
+    // Floating lyrics: on since last time (once), then the line being sung, when it changes.
+    let told = egui::Id::new("android-floating-told");
+    if ctx.data(|d| d.get_temp::<bool>(told)).is_none() {
+        ctx.data_mut(|d| d.insert_temp(told, true));
+        if app.floating_lyrics {
+            crate::android::floating_lyrics(true);
+        }
+    }
+    if app.floating_lyrics {
+        let line = current_lyric_line(app).unwrap_or_default();
+        let id = egui::Id::new("android-lyric-line");
+        if ctx.data(|d| d.get_temp::<String>(id)).as_deref() != Some(line.as_str()) {
+            crate::android::lyric_line(&line);
+            ctx.data_mut(|d| d.insert_temp(id, line));
+        }
+    }
     // An update that didn't install: Settings › About › Updates says why.
     if let Some(why) = crate::android::take_install_failure()
         && let Some(u) = &app.updater
@@ -243,4 +259,19 @@ fn open_uri(app: &mut App, ctx: &egui::Context, uri: &str) {
         },
     }
     ctx.request_repaint();
+}
+
+/// The synced line being sung now, for the floating lyrics.
+#[cfg(target_os = "android")]
+fn current_lyric_line(app: &App) -> Option<String> {
+    let (id, set) = app.lyrics.as_ref()?;
+    let lyrics = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p))?;
+    if lyrics.sync == crate::lyrics::Sync::None || !app.playing() {
+        return None;
+    }
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
+    let t = ((pos - off) * 1000.0) as i32;
+    let line = lyrics.lines.iter().rev().find(|l| l.start <= t)?;
+    (!line.instrumental && t <= line.start + line.dur.max(4000)).then(|| line.text.clone())
 }

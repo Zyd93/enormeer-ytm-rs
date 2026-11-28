@@ -1,0 +1,107 @@
+package io.github.zyd93.enormeer;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.PixelFormat;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.WindowManager;
+import android.widget.TextView;
+
+/**
+ * Floating lyrics: the line being sung, in a small bubble over other apps while the app
+ * is in the background. Drag it anywhere; a tap opens the app. Needs Android's
+ * "Display over other apps" permission (asked for when it's turned on).
+ */
+final class LyricsOverlay {
+    static final Handler UI = new Handler(Looper.getMainLooper());
+    static boolean enabled, appVisible = true;
+    static String line = "";
+    static TextView view;
+    static WindowManager.LayoutParams params;
+
+    static boolean allowed(Context c) {
+        return Settings.canDrawOverlays(c);
+    }
+
+    static void askPermission(Context c) {
+        c.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + c.getPackageName()))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    static void setEnabled(Context c, boolean on) {
+        enabled = on;
+        if (on && !allowed(c)) askPermission(c);
+        sync(c);
+    }
+
+    static void setLine(Context c, String text) {
+        line = text == null ? "" : text;
+        UI.post(() -> {
+            if (view != null) view.setText(line);
+            sync(c);
+        });
+    }
+
+    static void setAppVisible(Context c, boolean visible) {
+        appVisible = visible;
+        sync(c);
+    }
+
+    /** Shown while it's on, allowed, the app is out of sight and there's a line. */
+    static void sync(Context c) {
+        UI.post(() -> {
+            boolean want = enabled && !appVisible && !line.isEmpty() && allowed(c);
+            WindowManager wm = (WindowManager) c.getApplicationContext().getSystemService(Context.WINDOW_SERVICE);
+            if (want && view == null) {
+                view = new TextView(c.getApplicationContext());
+                view.setText(line);
+                view.setTextColor(0xFFFFFFFF);
+                view.setTextSize(16);
+                view.setMaxWidth((int) (c.getResources().getDisplayMetrics().widthPixels * 0.8));
+                view.setBackgroundColor(0xCC000000);
+                int pad = (int) (12 * c.getResources().getDisplayMetrics().density);
+                view.setPadding(pad, pad / 2, pad, pad / 2);
+                params = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+                params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                params.y = (int) (120 * c.getResources().getDisplayMetrics().density);
+                view.setOnTouchListener(new android.view.View.OnTouchListener() {
+                    float downY, startY, downX, startX;
+                    long downAt;
+
+                    @Override
+                    public boolean onTouch(android.view.View v, MotionEvent e) {
+                        switch (e.getAction()) {
+                            case MotionEvent.ACTION_DOWN:
+                                downY = e.getRawY(); downX = e.getRawX(); startY = params.y; startX = params.x; downAt = e.getEventTime();
+                                return true;
+                            case MotionEvent.ACTION_MOVE:
+                                params.y = (int) (startY + e.getRawY() - downY);
+                                params.x = (int) (startX + e.getRawX() - downX);
+                                wm.updateViewLayout(view, params);
+                                return true;
+                            case MotionEvent.ACTION_UP:
+                                if (e.getEventTime() - downAt < 250 && Math.abs(e.getRawY() - downY) < 20) {
+                                    c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                                }
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }
+                });
+                wm.addView(view, params);
+            } else if (!want && view != null) {
+                wm.removeView(view);
+                view = null;
+            }
+        });
+    }
+}

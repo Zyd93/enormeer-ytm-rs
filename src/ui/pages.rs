@@ -2692,6 +2692,15 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
 /// Settings › Lyrics: the better-lyrics extension's options.
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {
+        #[cfg(target_os = "android")]
+        {
+            setting_row(ui, tr!("settings-floating-lyrics"), Some(tr!("settings-floating-lyrics-desc")), |ui| {
+                if toggle(ui, &mut app.floating_lyrics, tr!("settings-floating-lyrics")).changed() {
+                    crate::android::floating_lyrics(app.floating_lyrics);
+                }
+            });
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
             toggle(ui, &mut app.show_roman, tr!("settings-romanization"));
         });

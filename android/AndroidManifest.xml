@@ -16,6 +16,8 @@
     <!-- AirPlay speakers: finding them with mDNS. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Floating lyrics over other apps (Settings › Lyrics). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Updates: installing a new version downloaded from the GitHub releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The twice-a-day update check keeps going after the phone restarts. -->

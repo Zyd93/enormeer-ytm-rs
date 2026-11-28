@@ -215,6 +215,18 @@ public class MainActivity extends NativeActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        LyricsOverlay.setAppVisible(this, true);
+    }
+
+    @Override
+    protected void onStop() {
+        LyricsOverlay.setAppVisible(this, false);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         if (current == this) current = null;
         super.onDestroy();

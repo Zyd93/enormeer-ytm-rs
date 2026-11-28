@@ -353,6 +353,16 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeInstallFailed(mut 
     wake();
 }
 
+/// Floating lyrics over other apps, on or off (asks for the permission when turned on).
+pub fn floating_lyrics(on: bool) {
+    call_void("floatingLyrics", &[if on { "1" } else { "0" }]);
+}
+
+/// The line being sung, for the floating lyrics ("" for none).
+pub fn lyric_line(text: &str) {
+    call_void("lyricLine", &[text]);
+}
+
 /// Whether Android leaves the app out of battery optimization (it keeps playing with
 /// battery saver on and in Doze).
 pub fn battery_exempt() -> bool {

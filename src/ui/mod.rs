@@ -624,6 +624,8 @@ pub struct App {
     high_quality: bool,
     /// Android: downloads wait for Wi-Fi; high quality on mobile data too.
     wifi_only_downloads: bool,
+    /// Android: the line being sung in a bubble over other apps.
+    floating_lyrics: bool,
     hq_on_mobile: bool,
     backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
@@ -1115,6 +1117,7 @@ impl App {
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             wifi_only_downloads: get("wifi_only_downloads").is_none_or(|v| v == "1"),
+            floating_lyrics: get("floating_lyrics").is_some_and(|v| v == "1"),
             hq_on_mobile: get("hq_on_mobile").is_some_and(|v| v == "1"),
             backup_stream,
             local_network: get("local_network").is_some_and(|v| v == "1"),
@@ -2436,6 +2439,7 @@ impl eframe::App for App {
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("wifi_only_downloads", b(self.wifi_only_downloads));
+        storage.set_string("floating_lyrics", b(self.floating_lyrics));
         storage.set_string("hq_on_mobile", b(self.hq_on_mobile));
         storage.set_string("backup_stream", b(self.backup_stream));
         storage.set_string("local_network", b(self.local_network));

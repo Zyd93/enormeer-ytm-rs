@@ -452,6 +452,15 @@ impl App {
                     }
                 }
             }
+            // Mix radio: the picked songs first, then their radios in turns.
+            Resp::MixRadio { seeds, tracks } => {
+                if tracks.is_empty() {
+                    self.toast(crate::tr!("ui-mix-radio-empty"));
+                    return;
+                }
+                let all: Vec<_> = seeds.into_iter().chain(tracks).collect();
+                self.actions.push(super::Action::Play(all, 0));
+            }
             Resp::Radio { seed, tracks, smart: false } => {
                 self.radio_pending = false;
                 // For a queue since replaced: the one playing now gets its own.

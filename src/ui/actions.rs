@@ -138,6 +138,11 @@ impl App {
             Action::Open(Target::Playlist(id)) => self.go(Page::Playlist(id)),
             Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
             Action::OpenLink(link, queue) => self.open_link(link, queue),
+            Action::MixRadio(seeds) => {
+                self.toast(crate::tr!("ui-mix-radio-starting", count = seeds.len()));
+                self.selection = Default::default();
+                self.backend.request(Req::MixRadio { seeds });
+            }
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
                 let start = self.queue.play_next(t);

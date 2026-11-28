@@ -245,6 +245,8 @@ pub enum Action {
     /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
     OpenLink(Link, bool),
     PlayNext(Track),
+    /// One station from the picked songs' radios.
+    MixRadio(Vec<Track>),
     Enqueue(Track),
     Radio(Track),
     Go(Page),

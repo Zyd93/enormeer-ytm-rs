@@ -88,6 +88,9 @@ pub enum Req {
     /// Radio seeded from a track (`seed`, its id); appended to the queue. `song_of`: the
     /// track, when it's a music video to play as its song: the song's radio is asked for.
     Radio { seed: String, song_of: Option<Track>, smart: bool },
+    /// One station from several songs (by different artists): their radios, taken in
+    /// turns.
+    MixRadio { seeds: Vec<Track> },
     /// A song's first page of comments (now playing's Comments panel).
     Comments { video_id: String },
     /// The next page of a comments list (more comments, a comment's replies, another
@@ -177,6 +180,7 @@ impl Req {
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
             Req::Art { .. } => crate::tr!("discord-album-art"),
             Req::Radio { .. } => crate::tr!("ui-radio"),
+            Req::MixRadio { .. } => crate::tr!("ui-mix-radio"),
             Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } => crate::tr!("player-comments"),
             Req::Link { .. } => crate::tr!("link-open"),
             Req::PlayCollection { .. } => crate::tr!("settings-playback"),
@@ -464,6 +468,7 @@ pub enum Resp {
     /// be fetched).
     Art { key: String, art: Option<Art> },
     Radio { seed: String, tracks: Vec<Track>, smart: bool },
+    MixRadio { seeds: Vec<Track>, tracks: Vec<Track> },
     /// A comments response (`Req::Comments`, `CommentsPage` or `CommentAction`) by its tag;
     /// `None`: it failed.
     CommentsPage { token: String, page: Option<serde_json::Value> },
@@ -1365,6 +1370,34 @@ impl Backend {
                     }
                     log::info!("radio for {from}: {} songs", tracks.len());
                     Resp::Radio { seed, tracks, smart }
+                }
+                Req::MixRadio { seeds } => {
+                    // Each seed's radio, then a song from each in turn, no song twice.
+                    let mut radios = Vec::new();
+                    for s in seeds.iter().take(8) {
+                        let mut r = if me { ytm::radio(api, &s.id, true, 30).await.unwrap_or_default() } else { Vec::new() };
+                        if r.is_empty() {
+                            r = ytm::radio(api, &s.id, false, 30).await.unwrap_or_default();
+                        }
+                        radios.push(r.into_iter());
+                    }
+                    let mut seen: std::collections::HashSet<String> = seeds.iter().map(|t| t.id.clone()).collect();
+                    let mut tracks = Vec::new();
+                    loop {
+                        let mut any = false;
+                        for r in radios.iter_mut() {
+                            if let Some(t) = r.find(|t| !seen.contains(&t.id)) {
+                                seen.insert(t.id.clone());
+                                tracks.push(t);
+                                any = true;
+                            }
+                        }
+                        if !any {
+                            break;
+                        }
+                    }
+                    log::info!("mix radio from {} songs: {} songs", seeds.len(), tracks.len());
+                    Resp::MixRadio { seeds, tracks }
                 }
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {

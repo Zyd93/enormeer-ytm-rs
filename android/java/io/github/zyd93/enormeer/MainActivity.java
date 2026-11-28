@@ -83,11 +83,11 @@ public class MainActivity extends NativeActivity {
         });
     }
 
-    /** New versions on GitHub: now, and twice a day in the background. */
+    /** Background update checks: none any more (the app checks itself when open). */
     void updates() {
-        Updater.schedule(this);
-        final android.content.Context app = getApplicationContext();
-        new Thread(() -> Updater.check(app), "update-check").start();
+        // New versions show in the app (its update banner), never as a notification: the
+        // background check older versions scheduled is dropped.
+        Updater.unschedule(this);
     }
 
     /** First start: ask to be left out of battery optimization (Settings has it after). */

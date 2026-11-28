@@ -47,7 +47,13 @@ public class Updater extends JobService {
         return c.getSharedPreferences("updates", MODE_PRIVATE);
     }
 
-    /** Twice a day, on any network. */
+    /** Drops the background check that versions before 1.1.2 scheduled, and its notification. */
+    static void unschedule(Context c) {
+        ((JobScheduler) c.getSystemService(JOB_SCHEDULER_SERVICE)).cancel(JOB);
+        ((NotificationManager) c.getSystemService(NOTIFICATION_SERVICE)).cancel(NOTIFICATION);
+    }
+
+    /** Twice a day, on any network (no longer used: updates show in the app). */
     static void schedule(Context c) {
         JobScheduler js = (JobScheduler) c.getSystemService(JOB_SCHEDULER_SERVICE);
         if (js.getPendingJob(JOB) != null) return;
@@ -65,11 +71,9 @@ public class Updater extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        new Thread(() -> {
-            check(getApplicationContext());
-            jobFinished(params, false);
-        }, "update-check").start();
-        return true;
+        // A job left from an older version: no notification, just stop it running again.
+        unschedule(getApplicationContext());
+        return false;
     }
 
     @Override

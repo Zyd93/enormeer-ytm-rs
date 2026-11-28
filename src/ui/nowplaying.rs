@@ -38,12 +38,15 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     let screen = ctx.content_rect();
+    let phone = super::phone::is_phone(ctx);
+    let ins = super::phone::insets(ctx);
     // One sheet the size of the window, coming up from its bottom edge. The player bar
     // stays over it (on its own layer, above this one), so it slides up behind the bar,
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
+    let bar_h = if phone { super::phone::NP_BAR_H + ins.bottom } else { app.bar_height() };
+    let content_h = if app.fullscreen { screen.height() } else { screen.height() - bar_h };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
@@ -86,7 +89,11 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 }
             }
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
-            let area = rect.shrink2(vec2(pad_x, pad_y));
+            let area = if phone && !app.fullscreen {
+                Rect::from_min_max(rect.min + vec2(16.0, ins.top + 8.0), rect.max - vec2(16.0, 8.0))
+            } else {
+                rect.shrink2(vec2(pad_x, pad_y))
+            };
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -249,7 +256,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     let bars = app.audio.status.spectrum();
     // On the content's bottom edge: the player bar covers the backdrop below it.
-    let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height() };
+    let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bottom_chrome_height(painter.ctx()) };
     let (gap, max_h) = (4.0, rect.height() * 0.22);
     let w = (rect.width() - gap * (bars.len() + 1) as f32) / bars.len() as f32;
     let color = theme::with_alpha(app.accent_color(), 0.35);
@@ -312,6 +319,10 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
 
 fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let Some(track) = app.current().cloned() else { return };
+    if super::phone::is_phone(ui.ctx()) && !app.fullscreen {
+        phone_body(app, ui, &track, now);
+        return;
+    }
     let look = app.look();
     let area = ui.max_rect();
     let video = app.shown_video().cloned();
@@ -395,6 +406,173 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
+}
+
+/// Mobile Now playing body: always-visible header actions (close, Song/Video switch, output
+/// device, ⋯ options), a persistent Song / Up Next / Lyrics (/ Comments) tab strip at the
+/// bottom, and either centered cover + quick rating buttons or a full-height panel.
+fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64) {
+    let area = ui.max_rect();
+    let header = Rect::from_min_size(area.min, vec2(area.width(), 44.0));
+    let content = Rect::from_min_max(pos2(area.left(), header.bottom() + 8.0), area.max);
+    let video = app.shown_video().cloned();
+    let video_mode = video.is_some();
+    let no_lyrics = app.no_lyrics() || video_mode;
+    let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
+    let lyrics_menu = app.np_tab == NpTab::Lyrics && !no_lyrics;
+    if !app.show_comments && app.np_tab == NpTab::Comments {
+        app.np_tab = NpTab::Art;
+    }
+
+    // Header
+    {
+        let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("phone-np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        if icon_button(&mut hui, icon::CHEVRON_DOWN, 22.0, crate::tr!("ui-close-now-playing"), false).clicked() {
+            app.np_open = false;
+        }
+        hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            options_menu(app, ui, &heard, lyrics_menu, false);
+            let kind = app.destination.kind();
+            let out = icon_button(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), 19.0, crate::tr!("settings-output-device"), kind.is_some());
+            let opened = out.clicked();
+            let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+            super::pages::play_on_menu(app, opened, popup, (area.width() - 16.0).min(320.0));
+        });
+    }
+    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
+    if app.look().now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
+        song_video_switch(app, ui, header);
+    }
+
+    // Bottom tab strip (always visible, no hover gating)
+    const TAB_H: f32 = 44.0;
+    let tab_bar = Rect::from_min_max(pos2(content.left(), (content.bottom() - TAB_H).max(content.top())), content.max);
+    let body_rect = Rect::from_min_max(content.min, pos2(content.right(), (tab_bar.top() - 8.0).max(content.top())));
+    {
+        let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(tab_bar).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        tui.spacing_mut().item_spacing.x = 8.0;
+        let tabs: Vec<(NpTab, &str, bool)> = [
+            Some((NpTab::Art, crate::tr!("ui-song"), true)),
+            Some((NpTab::UpNext, crate::tr!("ui-up-next"), true)),
+            Some((NpTab::Lyrics, crate::tr!("settings-lyrics"), !no_lyrics)),
+            app.show_comments.then_some((NpTab::Comments, crate::tr!("player-comments"), true)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let total_gap = 8.0 * (tabs.len().saturating_sub(1)) as f32;
+        let tab_w = ((tab_bar.width() - total_gap) / tabs.len() as f32).max(60.0);
+        for (tab, label, enabled) in tabs {
+            let selected = app.np_tab == tab && (tab != NpTab::Lyrics || !no_lyrics);
+            let (r, resp) = tui.allocate_exact_size(vec2(tab_w, 36.0), if enabled { Sense::click() } else { Sense::hover() });
+            let resp = named(resp, label);
+            let s = theme::anim_bool(tui.ctx(), resp.id.with("s"), selected, 0.16);
+            let fill = theme::lerp_color(Color32::from_white_alpha(18), theme::TEXT, s);
+            tui.painter().rect_filled(r, 18.0, fill);
+            let fg = if !enabled {
+                theme::with_alpha(theme::TEXT, 0.35)
+            } else {
+                theme::lerp_color(theme::TEXT, Color32::from_gray(15), s)
+            };
+            let g = widgets::galley(&tui, label, theme::semibold(13.0), fg, tab_w - 12.0);
+            tui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+            if enabled && resp.clicked() {
+                app.np_tab = tab;
+            }
+        }
+    }
+
+    // Content above the tabs
+    let active_tab = if app.np_tab == NpTab::Lyrics && no_lyrics { NpTab::Art } else { app.np_tab };
+    if active_tab == NpTab::Art {
+        if let Some(video) = &video {
+            video_stage(app, ui, body_rect, video);
+            return;
+        }
+        if app.video.take().is_some() {
+            app.video_frame = None;
+            app.glow = None;
+            app.restore_art();
+        }
+        let info_h = 112.0;
+        let side = body_rect.width().min((body_rect.height() - info_h - 16.0).max(120.0)).clamp(140.0, 340.0);
+        let total_h = side + 18.0 + info_h;
+        let top_y = body_rect.top() + ((body_rect.height() - total_h) * 0.42).max(0.0);
+        let art = Rect::from_center_size(pos2(body_rect.center().x, top_y + side / 2.0), Vec2::splat(side));
+        let cs = &app.look().cover;
+        let radius = cs.radius_pct.map_or(cs.radius, |p| p * side).clamp(4.0, side / 2.0);
+        widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur.max(24.0), cs.shadow.max(0.35).min(1.0));
+        let px = (side * ui.ctx().pixels_per_point()) as u32;
+        widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
+        let cover_resp = named(ui.interact(art, ui.scope_id().with(("phone-np-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+        if cover_resp.clicked() {
+            app.actions.push(Action::TogglePlay);
+        }
+
+        let text_w = (body_rect.width() - 8.0).max(80.0);
+        let left_x = body_rect.left() + 4.0;
+        let title_y = art.bottom() + 18.0;
+        widgets::title_at(ui, pos2(left_x, title_y), &track.title, track.explicit, theme::bold(21.0), Color32::WHITE, text_w);
+        widgets::linked_text(ui, pos2(left_x, title_y + 28.0), &track.artist_line(), &track.artists, theme::regular(15.0), theme::text_dim(), text_w, &mut app.actions);
+
+        // Quick Like / Dislike row directly reachable on Now playing
+        let rate_y = title_y + 66.0;
+        let liked = app.heard_liked();
+        let disliked = app.ratings.get(&heard.id) == Some(crate::ytm::SongRating::Dislike);
+        let like_r = Rect::from_min_size(pos2(left_x, rate_y), vec2(44.0, 40.0));
+        let dislike_r = Rect::from_min_size(pos2(left_x + 50.0, rate_y), vec2(44.0, 40.0));
+        let like_resp = named(ui.interact(like_r, ui.scope_id().with("phone-np-like"), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") });
+        let accent = app.accent_color();
+        widgets::heart(ui, like_r.center(), 20.0, if liked { 1.0 } else { 0.0 }, if liked { accent } else { Color32::WHITE }, accent);
+        if like_resp.clicked() {
+            if let Some(act) = app.heard_like_action(!liked) {
+                app.actions.push(act);
+            }
+        }
+        let dislike_resp = named(ui.interact(dislike_r, ui.scope_id().with("phone-np-dislike"), Sense::click()), if disliked { crate::tr!("ui-remove-dislike") } else { crate::tr!("ui-dislike-song") });
+        super::vector::dislike(ui, dislike_r.center(), 19.0, disliked, if disliked { theme::RED } else { Color32::WHITE });
+        if dislike_resp.clicked() {
+            app.actions.push(if disliked {
+                Action::RemoveDislike(super::ratings::rating_id(&heard).to_owned())
+            } else {
+                Action::Dislike(heard.clone())
+            });
+        }
+        return;
+    }
+
+    // Panel mode (Up Next / Lyrics / Comments): compact track strip on top + full-height panel.
+    let strip = Rect::from_min_size(body_rect.min, vec2(body_rect.width(), 54.0));
+    let thumb = Rect::from_min_size(strip.min + vec2(0.0, 5.0), Vec2::splat(44.0));
+    widgets::paint_cover(ui, thumb, &track.thumbs, theme::thumb_radius().max(6.0), 1.0);
+    let tx = thumb.right() + 12.0;
+    let tw = (strip.right() - tx - 48.0).max(40.0);
+    widgets::title_at(ui, pos2(tx, strip.top() + 8.0), &track.title, track.explicit, theme::semibold(15.0), Color32::WHITE, tw);
+    widgets::text_at(ui, pos2(tx, strip.top() + 30.0), &track.artist_line(), theme::regular(13.0), theme::text_dim(), tw);
+    let back_to_art = Rect::from_min_max(strip.min, pos2(strip.right() - 48.0, strip.bottom()));
+    if ui.interact(back_to_art, ui.scope_id().with("phone-np-strip"), Sense::click()).clicked() {
+        app.np_tab = NpTab::Art;
+    }
+    let liked = app.heard_liked();
+    let like_r = Rect::from_center_size(pos2(strip.right() - 22.0, strip.center().y), Vec2::splat(40.0));
+    let like_resp = named(ui.interact(like_r, ui.scope_id().with("phone-np-strip-like"), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") });
+    let accent = app.accent_color();
+    widgets::heart(ui, like_r.center(), 18.0, if liked { 1.0 } else { 0.0 }, if liked { accent } else { Color32::WHITE }, accent);
+    if like_resp.clicked()
+        && let Some(act) = app.heard_like_action(!liked)
+    {
+        app.actions.push(act);
+    }
+
+    let panel_r = Rect::from_min_max(pos2(body_rect.left(), strip.bottom() + 10.0), body_rect.max);
+    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(panel_r));
+    rui.set_clip_rect(panel_r.intersect(ui.clip_rect()));
+    match active_tab {
+        NpTab::Lyrics => lyrics_panel(app, &mut rui, panel_r, now, true),
+        NpTab::Comments => super::comments::panel(app, &mut rui),
+        _ => super::shell::queue_list(app, &mut rui, "np"),
+    }
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
@@ -2453,8 +2631,10 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     switch_row(ui, &tip, &mut app.show_trans);
     switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
     // This song's timing for the shown source: ‹ +0.0s ›
+    let phone = super::phone::is_phone(ui.ctx());
+    let row_h = if phone { 44.0 } else { ROW };
     let off = app.lyric_prefs.song_offset(&id, shown);
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
     let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
     sub.spacing_mut().item_spacing.x = 2.0;
@@ -2477,18 +2657,26 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 }
 
 /// A row naming something and what it's at (`value`, after `dot` when there is one); when
-/// `opens`, an arrow, and `contents` beside the menu on hover or click.
+/// `opens`, an arrow, and `contents` beside the menu on hover or click (or expanded inline
+/// on phones so submenus never clip off-screen).
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, opens: bool, contents: impl FnOnce(&mut Ui)) {
-    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
+    let phone = super::phone::is_phone(ui.ctx());
+    let row_h = if phone { 44.0 } else { ROW };
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id));
+    let inline_id = resp.id.with("phone-sub");
+    let open = if phone {
+        opens && ui.ctx().data(|d| d.get_temp::<bool>(inline_id).unwrap_or(false))
+    } else {
+        egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id))
+    };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), opens && (resp.hovered() || open), 0.12);
     if h > 0.0 {
         ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
     ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let arrow = if opens { 22.0 } else { 0.0 };
-    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
+    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.48);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
@@ -2496,8 +2684,19 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
     let value_pos = pos2(value_x, row.center().y - value_g.size().y / 2.0);
     widgets::galley_tipped(ui, value_pos, value_g, theme::text_dim(), value);
     if opens {
-        widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_dim());
-        egui::containers::menu::SubMenu::new().show(ui, &resp, contents);
+        widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), if phone && open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, theme::text_dim());
+        if phone {
+            if resp.clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(inline_id, !open));
+            }
+            if open {
+                ui.indent(inline_id, |ui| {
+                    contents(ui);
+                });
+            }
+        } else {
+            egui::containers::menu::SubMenu::new().show(ui, &resp, contents);
+        }
     }
 }
 
@@ -2509,7 +2708,8 @@ pub(super) fn menu_caption(ui: &mut Ui, text: &str) {
 /// A lyrics source on one line: its sync type's dot, name and sync type, with a check
 /// on the one shown.
 fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let row_h = if super::phone::is_phone(ui.ctx()) { 44.0 } else { ROW };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let resp = named(resp, &crate::tr!("player-lyrics-source-name", name = name)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || current {
@@ -2532,7 +2732,8 @@ const ROW: f32 = 32.0;
 
 /// A label with an on/off switch; the whole row toggles.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let row_h = if super::phone::is_phone(ui.ctx()) { 44.0 } else { ROW };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
@@ -2550,9 +2751,11 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     ui.painter().circle_filled(knob, 7.0, Color32::WHITE);
 }
 
-/// A small icon button (24 × 24).
+/// A small icon button (24 × 24 on desktop, 34 × 34 on phones).
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+    let side = if super::phone::is_phone(ui.ctx()) { 34.0 } else { 22.0 };
+    let h = if super::phone::is_phone(ui.ctx()) { 34.0 } else { 24.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(side, h), if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, tip).on_hover_text(tip);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
@@ -2564,11 +2767,12 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
     resp
 }
 
-/// A small text toggle or label (24 px tall), highlighted when `on`.
+/// A small text toggle or label (24 px tall on desktop, 34 px on phones), highlighted when `on`.
 fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     let font = theme::semibold(12.0);
     let g = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE));
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 24.0), Sense::click());
+    let h = if super::phone::is_phone(ui.ctx()) { 34.0 } else { 24.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 12.0, h), Sense::click());
     let resp = named(resp, tip).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let gold = Color32::from_rgb(255, 214, 120);

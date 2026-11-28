@@ -525,7 +525,7 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
 
 /// `icon_button` that grows and turns on hover: `[scale, degrees]`.
 pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool, hover: Option<[f32; 2]>) -> Response {
-    let d = size + 16.0;
+    let d = if super::phone::is_phone(ui.ctx()) { (size + 16.0).max(40.0) } else { size + 16.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
     let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -933,7 +933,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     }
     linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+    let more_side = if super::phone::is_phone(ui.ctx()) { 36.0 } else { 30.0 };
+    let more_rect = Rect::from_center_size(pos2(rect.right() - more_side / 2.0, sub_y + 8.0), Vec2::splat(more_side));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -1152,7 +1153,12 @@ pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
 /// Sets up a menu or dropdown: `width` wide, with a small gap between rows so two
 /// highlights (picked and hovered) never run together.
 pub fn menu_body(ui: &mut Ui, width: f32) {
-    ui.set_width(width);
+    let w = if super::phone::is_phone(ui.ctx()) {
+        (ui.ctx().content_rect().width() - 28.0).clamp(200.0, 340.0)
+    } else {
+        width
+    };
+    ui.set_width(w);
     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
 }
 
@@ -1177,7 +1183,8 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
 fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
     let m = crate::preset::active().app.menu_look;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(26.0)), Sense::click());
+    let row_h = if super::phone::is_phone(ui.ctx()) { m.row_px.max(44.0) } else { m.row_px.max(26.0) };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.hovered() {
         ui.painter().rect_filled(rect, m.row_radius, theme::glass(m.hover));
@@ -1259,10 +1266,11 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
     let gap = 2.0;
     let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
+    let h = if super::phone::is_phone(ui.ctx()) { 44.0 } else { 36.0 };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let cell = |ui: &mut Ui, label: &str| {
-            let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
             let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let m = crate::preset::active().app.menu_look;
             if resp.hovered() {
@@ -1560,7 +1568,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         None => &crate::preset::active().app.row_look,
     };
-    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    let phone = super::phone::is_phone(ui.ctx());
+    let row_h = if phone { rl.height.max(58.0) } else { rl.height };
+    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return base;
     }
@@ -1746,14 +1756,16 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     // Not `hovered`: the queue's drag grip counts as dragged from the press, which would hide
     // the × before the click lands. The queue leaves it out once a drag has really started.
-    match o.queue_remove.filter(|_| base.contains_pointer()) {
+    let phone = super::phone::is_phone(ui.ctx());
+    match o.queue_remove.filter(|_| phone || base.contains_pointer()) {
         Some(i) => {
-            let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(28.0));
+            let side = if phone { 38.0 } else { 28.0 };
+            let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(side));
             let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), crate::tr!("ui-remove-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
             if xr.hovered() {
-                ui.painter().circle_filled(x.center(), 14.0, theme::glass(0.16));
+                ui.painter().circle_filled(x.center(), side / 2.0, theme::glass(0.16));
             }
-            icon_at(ui, x.center(), icon::X, 15.0, if xr.hovered() { theme::text() } else { theme::text_dim() });
+            icon_at(ui, x.center(), icon::X, if phone { 17.0 } else { 15.0 }, if xr.hovered() { theme::text() } else { theme::text_dim() });
             if xr.clicked() {
                 acts.push(Action::QueueRemove(i));
             }
@@ -1764,11 +1776,13 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             }
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));
+    let more_side = if phone { 40.0 } else { 30.0 };
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(more_side));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
+    // On phones, always show it so touch users can reach song options directly.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
-    if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+    if phone || !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
         menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
         if rl.hover_menu {
@@ -1870,8 +1884,10 @@ fn checkbox(ui: &Ui, c: Pos2, on: bool) {
 /// Returns (scroll left, scroll right) clicks.
 pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>) -> (bool, bool) {
     let mut res = (false, false);
+    let phone = super::phone::is_phone(ui.ctx());
+    let arrows = if phone { None } else { arrows };
     let look = &crate::preset::active().app;
-    ui.add_space(26.0);
+    ui.add_space(if phone { 16.0 } else { 26.0 });
     ui.horizontal(|ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
@@ -1883,7 +1899,8 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
+            let px = if phone { look.heading_px.min(22.0) } else { look.heading_px };
+            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, px)).extra_letter_spacing(look.heading_tracking_em * px).color(theme::text()));
         });
         if let Some((left, right)) = arrows {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1936,6 +1953,60 @@ fn shelf_arrows_id(id: &str) -> egui::Id {
 pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     let (left, right) = ui.ctx().data(|d| d.get_temp(shelf_arrows_id(id))).unwrap_or_default();
     (left, right || (more && left))
+}
+
+/// Single-row horizontally scrollable chip strip that uses axis-locked touch drag so
+/// vertical swipes over the strip still scroll the page.
+pub fn h_chip_row(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let sid = egui::Id::unique(("hchips", id));
+    let state_id = ui.make_persistent_id(egui::IdSalt::new(sid));
+    let current = egui::scroll_area::State::load(ui.ctx(), state_id).map_or(0.0, |s| s.clamped_offset().x);
+    let size_id = sid.with("size");
+    let coast_id = sid.with("coast");
+    let anim_id = sid.with("anim");
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
+    let mut held = None;
+    let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    if let Some(size) = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)) {
+        let rect = Rect::from_min_size(ui.cursor().min, size);
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        match shelf_drag(ui, &resp, sid.with("axis")) {
+            ShelfDrag::Move(dx) => {
+                coast = None;
+                ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+                held = Some((current - dx).max(0.0));
+            }
+            ShelfDrag::Coast(dx) => {
+                let c = (current - dx).max(0.0);
+                ui.ctx().animate_value_with_time(anim_id, current, 0.0);
+                coast = Some(c);
+                ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
+            }
+            ShelfDrag::Idle => {}
+        }
+    }
+    if let Some(x) = held {
+        area = area.horizontal_scroll_offset(x);
+    } else if let Some(t) = coast {
+        let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::speed());
+        area = area.horizontal_scroll_offset(v);
+        if (v - t).abs() < 0.5 {
+            ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+        }
+    }
+    let out = area.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            add(ui);
+        });
+    });
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
+    });
 }
 
 /// Horizontal scroller that animates between aligned pages of cards or song columns.

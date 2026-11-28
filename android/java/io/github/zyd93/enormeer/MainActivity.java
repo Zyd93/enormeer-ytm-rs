@@ -90,11 +90,12 @@ public class MainActivity extends NativeActivity {
 
     void sendInsets(WindowInsets insets) {
         float density = getResources().getDisplayMetrics().density;
-        int l, t, r, b;
+        int l, t, r, b, imeBottom = 0;
         if (Build.VERSION.SDK_INT >= 30) {
             Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            l = i.left; t = i.top; r = i.right; b = Math.max(i.bottom, ime.bottom);
+            l = i.left; t = i.top; r = i.right; b = i.bottom;
+            imeBottom = ime.bottom;
         } else {
             l = insets.getSystemWindowInsetLeft();
             t = insets.getSystemWindowInsetTop();
@@ -102,7 +103,7 @@ public class MainActivity extends NativeActivity {
             b = insets.getSystemWindowInsetBottom();
         }
         try {
-            Bridge.nativeInsets(l, t, r, b, density);
+            Bridge.nativeInsets(l, t, r, b, imeBottom, density);
         } catch (UnsatisfiedLinkError e) {
             // The library isn't loaded yet; the next change resends.
         }
@@ -167,7 +168,7 @@ public class MainActivity extends NativeActivity {
         super.onPictureInPictureModeChanged(inPip, newConfig);
         // The floating window has no system bars to keep clear of.
         if (inPip) {
-            Bridge.nativeInsets(0, 0, 0, 0, getResources().getDisplayMetrics().density);
+            Bridge.nativeInsets(0, 0, 0, 0, 0, getResources().getDisplayMetrics().density);
         } else {
             getWindow().getDecorView().requestApplyInsets();
         }

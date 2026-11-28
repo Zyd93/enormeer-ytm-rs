@@ -1,9 +1,17 @@
 # Enormeer ytm-rs on Android
 
+<p align="center">
+  <img src="../docs/readme/android/hero.jpg" alt="Enormeer ytm-rs on Android: Explore, Now playing, and synced lyrics" width="100%">
+</p>
+
 The same app as the desktop ([ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice, which this is based on): the same Rust code, interface, themes, lyrics, player and
 settings, built as a library that Android's `NativeActivity` loads. A thin Java layer
 (`android/java`) adds what only Android's own APIs can do. Rust reaches it through
 `src/android/`.
+
+<p align="center">
+  <img src="../docs/readme/android/showcase.jpg" alt="Android UI showcase: Light mode, instant search above keyboard, Up next queue, and inline touch menus" width="100%">
+</p>
 
 ## Build
 
@@ -60,9 +68,9 @@ offers to restore it on first start.
 | Desktop | Android |
 |---|---|
 | Sign-in window (WebView2 / WebKitGTK, child process) | Google's or Spotify's page in Android's WebView (`WebLoginActivity`) |
-| Window, custom title bar | Full screen between the system bars; light or dark bar icons follow the page |
-| Sidebar | A rail on phone widths. The menu button opens it over the page, and it folds after you pick a page |
-| Player bar | Phone layout: the song with play and next, or the whole transport in Now playing |
+| Window, custom title bar | Full edge-to-edge drawing behind transparent system bars with live status, nav, and IME inset handling; light or dark bar icons follow the page |
+| Sidebar | Top utility bar (expanding Search, Recognize, Settings, Account) + 4-tab bottom navigation bar (`Home`, `Explore`, `Library`, `Together`) that collapses while Now playing is open |
+| Player bar | Swipe-left/right mini-player above the bottom nav while browsing; expands into a full touch transport with scrub bar, timestamps, and persistent `Song / Up next / Lyrics` tabs in Now playing |
 | Tray, close to tray | The playback notification (previous, play/pause, next, Recognize song, Quit). Back leaves the music playing |
 | MPRIS / SMTC / Now Playing | Android media session: lock screen, notification, headset, Bluetooth, car, watch |
 | Keep awake | Foreground playback service with wake and Wi-Fi locks, audio focus (calls pause it), pause when headphones are unplugged |

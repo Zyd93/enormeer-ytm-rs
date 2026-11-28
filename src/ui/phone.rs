@@ -1,14 +1,62 @@
-//! Android: what a phone needs around the same UI. The system bars stay clear (the
-//! screen egui lays out is the part between them), Back closes what's open before
-//! leaving the app (playing on), the soft keyboard comes up for a text box and types
-//! into it, and a narrow screen keeps the sidebar to its rail.
+//! Android: what a phone needs around the same UI. Backgrounds paint edge-to-edge behind
+//! transparent system bars while safe-area insets keep interactive controls clear of bars,
+//! cutouts, and the soft keyboard. Back closes what's open before leaving the app (playing
+//! on), the soft keyboard comes up for a text box and types into it, and narrow screens
+//! switch to a mobile shell.
 
 #[cfg(target_os = "android")]
 use super::App;
 
-/// Narrower than this, the sidebar stays a rail unless opened over the page.
+/// Narrower than this, the app uses its phone layout (bottom nav bar, mobile top bar,
+/// responsive grids, and mobile Now Playing).
 #[allow(dead_code)]
 pub const PHONE_W: f32 = 600.0;
+
+/// Height of the mobile bottom navigation bar (points, excluding system bottom inset).
+pub const NAV_BAR_H: f32 = 58.0;
+
+/// Height of the mobile mini-player bar while browsing (points).
+pub const MINI_BAR_H: f32 = 64.0;
+
+/// Height of the mobile transport/scrubber bar inside Now Playing (points, excluding bottom inset).
+pub const NP_BAR_H: f32 = 116.0;
+
+/// Safe-area insets in egui points (`f32` avoids the `i8` 127-dp cap for the soft keyboard).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Insets {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub ime: f32,
+}
+
+/// Convert raw pixel insets `(left, top, right, bottom, ime, density)` into egui points
+/// at `zoom_factor`.
+pub fn insets_from_raw(raw: (f32, f32, f32, f32, f32, f32), zoom_factor: f32) -> Insets {
+    let (l, t, r, b, ime, density) = raw;
+    let scale = (density * zoom_factor).max(0.5);
+    Insets {
+        left: l / scale,
+        top: t / scale,
+        right: r / scale,
+        bottom: b / scale,
+        ime: ime / scale,
+    }
+}
+
+/// Safe-area insets for the current context (zero on desktop).
+pub fn insets(ctx: &egui::Context) -> Insets {
+    #[cfg(target_os = "android")]
+    {
+        return insets_from_raw(crate::android::raw_insets(), ctx.zoom_factor());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = ctx;
+        Insets::default()
+    }
+}
 
 /// A phone-sized screen (Android only; the desktop's narrow windows keep their layout).
 pub fn is_phone(ctx: &egui::Context) -> bool {
@@ -17,14 +65,8 @@ pub fn is_phone(ctx: &egui::Context) -> bool {
 
 #[cfg(target_os = "android")]
 pub fn input_hook(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
-    // The system bars and cutout: lay out between them. egui's points are dp here.
-    if let Some(screen) = raw.screen_rect {
-        let m = crate::android::insets();
-        raw.screen_rect = Some(egui::Rect::from_min_max(
-            screen.min + egui::vec2(m.left as f32, m.top as f32),
-            screen.max - egui::vec2(m.right as f32, m.bottom as f32),
-        ));
-    }
+    // Keep `raw.screen_rect` edge-to-edge so backgrounds fill behind transparent system
+    // bars; UI chrome applies `insets(ctx)` as safe padding.
     raw.events.extend(crate::android::take_typed());
     // Back arrives as the key winit calls BrowserBack (NativeActivity takes the keys
     // before Java's onBackPressed would see it).
@@ -62,8 +104,13 @@ fn back(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
         escape(raw);
     } else if app.queue_open {
         app.queue_open = false;
+    } else if app.settings_open && app.settings_page {
+        app.settings_page = false;
     } else if app.fullscreen || app.np_open || app.settings_open {
         escape(raw);
+    } else if app.phone_search_open {
+        app.phone_search_open = false;
+        app.search_focused = false;
     } else if !app.back.is_empty() {
         app.nav_back(ctx);
     } else if !super::shell::is_rail(app) && is_phone(ctx) {
@@ -81,11 +128,9 @@ fn rail(app: &mut App) {
 }
 
 /// Each frame: on a phone the sidebar starts as its rail and goes back to it after
-/// each page it opens (it's opened over the page from the menu button); the soft
-/// keyboard follows the focused text box.
+/// each page it opens; the soft keyboard follows the focused text box.
 #[cfg(target_os = "android")]
 pub fn logic(app: &mut App, ctx: &egui::Context) {
-
     // Dark status and navigation bar icons over light pages, light ones over dark.
     let light = crate::theme::light() && !app.np_open;
     let bars = egui::Id::new("android-light-bars");
@@ -138,5 +183,19 @@ pub fn pip(app: &mut App, ui: &mut egui::Ui, now: f64) {
         let side = r.width().min(r.height());
         let art = egui::Rect::from_center_size(r.center(), egui::Vec2::splat(side));
         super::widgets::paint_cover(ui, art, &t.thumbs, 0.0, 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_large_ime_inset_without_i8_clamping() {
+        let ins = insets_from_raw((0.0, 120.0, 0.0, 72.0, 960.0, 3.0), 1.2);
+        assert!((ins.top - 120.0 / 3.6).abs() < 0.01);
+        assert!((ins.bottom - 72.0 / 3.6).abs() < 0.01);
+        assert!((ins.ime - 960.0 / 3.6).abs() < 0.01);
+        assert!(ins.ime > 200.0);
     }
 }

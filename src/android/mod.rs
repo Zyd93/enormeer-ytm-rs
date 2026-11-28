@@ -226,17 +226,18 @@ pub fn font_scale() -> f32 {
     call_string("fontScale").and_then(|s| s.parse().ok()).filter(|s: &f32| (0.5..=3.0).contains(s)).unwrap_or(1.0)
 }
 
-/// The status bar, navigation bar and display cutout, in egui points (dp): left, top,
-/// right, bottom. Read each frame from what Java last heard (cheap).
-pub fn insets() -> egui::Margin {
+/// The status bar, navigation bar, display cutout, and IME bottom in raw pixels, plus density:
+/// `(left, top, right, bottom, ime, density)`. Read each frame from what Java last heard (cheap).
+pub fn raw_insets() -> (f32, f32, f32, f32, f32, f32) {
     let v = INSETS.load(Ordering::Relaxed);
     let at = |shift: u32| ((v >> shift) & 0xffff) as f32;
+    let ime = IME.load(Ordering::Relaxed) as f32;
     let density = f32::from_bits(DENSITY.load(Ordering::Relaxed)).max(0.5);
-    let px = |p: f32| (p / density).round() as i8;
-    egui::Margin { left: px(at(0)), top: px(at(16)), right: px(at(32)), bottom: px(at(48)) }
+    (at(0), at(16), at(32), at(48), ime, density)
 }
 
 static INSETS: AtomicU64 = AtomicU64::new(0);
+static IME: AtomicU32 = AtomicU32::new(0);
 static DENSITY: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 
 /// Opens a web link in the browser (or the app that handles it).
@@ -427,11 +428,12 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeOpenUri(mut env: J
     }
 }
 
-/// The system bars and cutout moved (rotation, the keyboard): pixels, and the density.
+/// The system bars, cutout, and IME moved (rotation, the keyboard): pixels, and the density.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeInsets(_: JNIEnv, _: JClass, left: jint, top: jint, right: jint, bottom: jint, density: f32) {
+extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeInsets(_: JNIEnv, _: JClass, left: jint, top: jint, right: jint, bottom: jint, ime: jint, density: f32) {
     let c = |v: jint| (v.clamp(0, 0xffff) as u64);
     INSETS.store(c(left) | c(top) << 16 | c(right) << 32 | c(bottom) << 48, Ordering::Relaxed);
+    IME.store(ime.max(0) as u32, Ordering::Relaxed);
     DENSITY.store(density.to_bits(), Ordering::Relaxed);
     wake();
 }

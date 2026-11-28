@@ -33,7 +33,7 @@ public final class Bridge {
     // ---- answers to Rust
     static native void nativeAnswer(int id, int kind, String value);
     static native void nativeOpenUri(String uri);
-    static native void nativeInsets(int left, int top, int right, int bottom, float density);
+    static native void nativeInsets(int left, int top, int right, int bottom, int ime, float density);
     static native void nativeText(String text);
     static native void nativeKey(int key);
     static native void nativeBack();

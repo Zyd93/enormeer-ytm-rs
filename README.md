@@ -24,7 +24,7 @@
 > **Enormeer ytm-rs is based on [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice** (GPL-3.0), and adds an Android version of the same app. The desktop sections below describe ytm-rs as it is: for its desktop downloads and support, see the original project. For the Android app, download the APK from [this repo's releases](https://github.com/Zyd93/enormeer-ytm-rs/releases/latest), see [android/README.md](android/README.md) for what's different and how to build it, and report problems [here](https://github.com/Zyd93/enormeer-ytm-rs/issues).
 
 <p align="center">
-  <img src="docs/readme/v2/hero.jpg" alt="ytm-rs playing Espresso by Sabrina Carpenter with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
+  <img src="docs/readme/android/hero.jpg" alt="Enormeer ytm-rs on Android showing Explore in dark mode, Now playing for Espresso by Sabrina Carpenter, and synced lyrics across three edge-to-edge phone screens" width="100%">
 </p>
 
 ## Why ytm-rs
@@ -96,6 +96,10 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 ## Screenshots
 
 <p align="center">
+  <img src="docs/readme/android/showcase.jpg" alt="Android features: Light mode on Explore, expanding search bar with live suggestions above the keyboard, Up next queue, and inline Now playing Sleep timer menu" width="100%">
+</p>
+
+<p align="center">
   <img src="docs/readme/v2/themes-grid.jpg" alt="Six of the 30 themes in Now playing: ytm-rs, Apple Music, Material 3, Spicy, Spinning Record and reCover, each with synced lyrics" width="100%">
 </p>
 
@@ -114,7 +118,7 @@ ytm-rs collects nothing about you; see [Privacy](PRIVACY.md) for every service i
 <details open>
 <summary><b>Android</b></summary>
 
-Download `enormeer-ytm-rs-<version>.apk` from this repo's [releases](https://github.com/Zyd93/enormeer-ytm-rs/releases) on your phone (Android 8 or newer) and open it; allow installing from that source when Android asks. On first start, allow notifications: the player controls show there while the app is in the background. It also plays the music already on your phone (Library › On this phone), and asks to be left out of battery optimization so it keeps playing with battery saver on. From 1.0.1 on, it tells you when a new version is out, with Download or Not now. Tested in the Android emulator. See [android/README.md](android/README.md) for what works differently on a phone.
+Download `enormeer-ytm-rs-<version>.apk` from this repo's [releases](https://github.com/Zyd93/enormeer-ytm-rs/releases) on your phone (Android 8 or newer) and open it; allow installing from that source when Android asks. On first start, allow notifications: the player controls show there while the app is in the background. It plays music already on your phone (Library › On this phone), adapts edge-to-edge to system bars and the on-screen keyboard, and offers a mobile-first bottom navigation bar, expanding top search, swipe-to-skip mini-player, touch scrubber, and persistent Now playing tabs. From 1.0.1 on, it tells you when a new version is out, with Download or Not now. Tested in the Android emulator. See [android/README.md](android/README.md) for what works differently on a phone.
 
 </details>
 

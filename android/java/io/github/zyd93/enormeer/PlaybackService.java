@@ -272,6 +272,7 @@ public class PlaybackService extends Service {
     }
 
     static void refresh() {
+        if (app != null) PlayerWidget.update(app);
         if (session == null || state == 0) return;
         NotificationManager nm = (NotificationManager) app.getSystemService(NOTIFICATION_SERVICE);
         nm.notify(NOTIFICATION, build());

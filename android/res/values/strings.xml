@@ -4,4 +4,5 @@
     <string name="sc_liked">Liked songs</string>
     <string name="sc_recognize">Recognize song</string>
     <string name="sc_phone">On this phone</string>
+    <string name="widget_desc">The song playing, with previous, play/pause and next</string>
 </resources>

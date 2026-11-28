@@ -38,16 +38,16 @@ for abi in $ABIS; do
     fi
 done
 
-echo "== Java"
-javac --release 17 -nowarn -classpath "$JAR" -d "$WORK/classes" $(find android/java -name '*.java')
-"$BT/d8" --release --min-api 26 --lib "$JAR" --output "$WORK" $(find "$WORK/classes" -name '*.class')
-
 echo "== Resources and manifest"
 "$BT/aapt2" compile --dir android/res -o "$WORK/res.zip"
 # A dev build is debuggable (adb can read its files with run-as); a release one isn't.
 DEBUG_FLAG=()
 [ "$PROFILE" = dev ] && DEBUG_FLAG=(--debug-mode)
-"$BT/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml -o "$WORK/base.apk" "$WORK/res.zip" --auto-add-overlay "${DEBUG_FLAG[@]}"
+"$BT/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml -o "$WORK/base.apk" "$WORK/res.zip" --auto-add-overlay --java "$WORK/gen" "${DEBUG_FLAG[@]}"
+
+echo "== Java"
+javac --release 17 -nowarn -classpath "$JAR" -d "$WORK/classes" $(find android/java "$WORK/gen" -name '*.java')
+"$BT/d8" --release --min-api 26 --lib "$JAR" --output "$WORK" $(find "$WORK/classes" -name '*.class')
 
 echo "== APK"
 python3 - "$WORK" <<'PY'

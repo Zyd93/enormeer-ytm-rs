@@ -114,6 +114,14 @@
 
         <receiver android:name=".Installer" android:exported="false" />
 
+        <!-- Home-screen widget. -->
+        <receiver android:name=".PlayerWidget" android:exported="true" android:label="Enormeer ytm-rs">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+        </receiver>
+
         <receiver android:name=".Updater$Actions" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />

@@ -1040,7 +1040,7 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             }
             if super::actions::shareable(t) {
                 menu_divider(ui);
-                if menu_action(ui, None, crate::tr!("ui-copy-link")) {
+                if menu_action(ui, None, share_label()) {
                     acts.push(Action::Share(t.clone()));
                 }
             }
@@ -1241,7 +1241,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     {
         acts.push(Action::RemoveFromPlaylist(vec![i]));
     }
-    if menu_action(ui, None, crate::tr!("ui-copy-link")) {
+    if menu_action(ui, None, share_label()) {
         acts.push(Action::Share(Target::Song(t.clone())));
     }
     match crate::downloads::file_for(t) {
@@ -1311,7 +1311,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
             acts.push(Action::AddToPlaylist(vec![t.clone()]));
         }
-        if icon(ui, icon::LINK, crate::tr!("ui-copy-link")) {
+        if icon(ui, icon::LINK, share_label()) {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {
@@ -2758,4 +2758,9 @@ mod time_tests {
         });
         out.textures_delta.clear();
     }
+}
+
+/// "Share" on Android (the share sheet), "Copy link" elsewhere.
+pub fn share_label() -> &'static str {
+    if cfg!(target_os = "android") { crate::tr!("ui-share") } else { crate::tr!("ui-copy-link") }
 }

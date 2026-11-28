@@ -55,6 +55,7 @@ public class MainActivity extends NativeActivity {
             return v.onApplyWindowInsets(insets);
         });
 
+        watchNetwork();
         Backup.offer(this);
         updates();
         if (Build.VERSION.SDK_INT <= 28) {
@@ -66,6 +67,20 @@ public class MainActivity extends NativeActivity {
         } else {
             askBatteryOnce();
         }
+    }
+
+    /** Mobile data or Wi-Fi, as it changes: downloads and quality follow (src/network.rs). */
+    void watchNetwork() {
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onCapabilitiesChanged(android.net.Network n, android.net.NetworkCapabilities caps) {
+                try {
+                    Bridge.nativeNetwork(!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        });
     }
 
     /** New versions on GitHub: now, and twice a day in the background. */
@@ -84,7 +99,9 @@ public class MainActivity extends NativeActivity {
     }
 
     static String uriOf(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return null;
+        if (intent == null) return null;
+        if (Intent.ACTION_SEND.equals(intent.getAction())) return intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return null;
         return intent.getData().toString();
     }
 

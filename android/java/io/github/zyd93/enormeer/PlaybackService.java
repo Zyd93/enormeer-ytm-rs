@@ -136,6 +136,7 @@ public class PlaybackService extends Service {
         if (session != null) return;
         app = c.getApplicationContext();
         session = new MediaSession(app, "ytm-rs");
+        watchOutputs(app);
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { Bridge.nativeMediaEvent(0, 0); }
             @Override public void onPause() { Bridge.nativeMediaEvent(1, 0); }
@@ -363,9 +364,47 @@ public class PlaybackService extends Service {
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) Bridge.nativeMediaEvent(1, 0);
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                pausedByUnplug = SystemClock.elapsedRealtime();
+                Bridge.nativeMediaEvent(1, 0);
+            }
         }
     };
+
+    /** When headphones or the car went away and paused the music (0: they didn't). */
+    static long pausedByUnplug;
+    static final long RESUME_WITHIN = 30 * 60 * 1000L;
+
+    static boolean autoResume(Context c) {
+        return c.getSharedPreferences("app", MODE_PRIVATE).getBoolean("auto_resume", true);
+    }
+
+    /**
+     * Bluetooth headphones, a car or a headset coming back within half an hour of
+     * unplugging them pauses: the music goes on (Settings › Playback can turn it off).
+     */
+    static void watchOutputs(Context c) {
+        AudioManager am = (AudioManager) c.getSystemService(AUDIO_SERVICE);
+        am.registerAudioDeviceCallback(new android.media.AudioDeviceCallback() {
+            @Override
+            public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added) {
+                if (pausedByUnplug == 0 || state != 1 || !autoResume(c)) return;
+                if (SystemClock.elapsedRealtime() - pausedByUnplug > RESUME_WITHIN) return;
+                for (android.media.AudioDeviceInfo d : added) {
+                    int t = d.getType();
+                    boolean personal = d.isSink() && (t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET || (Build.VERSION.SDK_INT >= 31 && t == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET));
+                    if (personal) {
+                        pausedByUnplug = 0;
+                        // A moment for the route to settle, or the first second plays on the speaker.
+                        ui.postDelayed(() -> Bridge.nativeMediaEvent(0, 0), 1500);
+                        return;
+                    }
+                }
+            }
+        }, ui);
+    }
 
     private void listenNoisy(boolean on) {
         if (on && !noisyRegistered) {

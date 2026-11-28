@@ -271,6 +271,10 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
+            // Android: the system's share sheet (any app, or copy); elsewhere the clipboard.
+            #[cfg(target_os = "android")]
+            Action::Share(target) => crate::android::share_text(&share_url(&target)),
+            #[cfg(not(target_os = "android"))]
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target));
                 self.toast(crate::tr!("status-link-copied"));

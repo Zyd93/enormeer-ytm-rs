@@ -40,6 +40,7 @@ public final class Bridge {
     static native void nativeConfigChanged();
     static native void nativeTray(int what);
     static native void nativeMediaEvent(int kind, long arg);
+    static native void nativeNetwork(boolean metered);
 
     static void ok(int id, String value) { nativeAnswer(id, 0, value); }
     static void cancelled(int id) { nativeAnswer(id, 1, null); }
@@ -404,6 +405,16 @@ public final class Bridge {
         final Activity a = MainActivity.current;
         if (a == null) return;
         if (isBatteryExempt(a)) openBatterySettings(a); else askBatteryExempt(a);
+    }
+
+    public static String autoResume(Object passed) {
+        final Activity a = MainActivity.current;
+        return a == null ? null : PlaybackService.autoResume(a) ? "1" : "0";
+    }
+
+    public static void setAutoResume(Object passed, String on) {
+        final Activity a = MainActivity.current;
+        if (a != null) a.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean("auto_resume", "1".equals(on)).apply();
     }
 
     public static boolean hasPermission(Object passed, String name) {

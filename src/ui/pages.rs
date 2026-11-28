@@ -2377,6 +2377,16 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), |ui| {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
+        #[cfg(target_os = "android")]
+        {
+            divider(ui);
+            let mut on = crate::android::auto_resume();
+            setting_row(ui, tr!("settings-auto-resume"), Some(tr!("settings-auto-resume-desc")), |ui| {
+                if toggle(ui, &mut on, tr!("settings-auto-resume")).changed() {
+                    crate::android::set_auto_resume(on);
+                }
+            });
+        }
         divider(ui);
         setting_row(ui, tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), |ui| {
             if toggle(ui, &mut app.smart_shuffle, tr!("settings-smart-shuffle")).changed() {
@@ -2524,6 +2534,21 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
                 app.backend.set_high_quality(app.high_quality);
             }
         });
+        // Android: what mobile data may use.
+        if cfg!(target_os = "android") {
+            divider(ui);
+            setting_row(ui, tr!("settings-hq-on-mobile"), Some(tr!("settings-hq-on-mobile-desc")), |ui| {
+                if toggle(ui, &mut app.hq_on_mobile, tr!("settings-hq-on-mobile")).changed() {
+                    crate::network::set_hq_on_mobile(app.hq_on_mobile);
+                }
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-wifi-only-downloads"), Some(tr!("settings-wifi-only-downloads-desc")), |ui| {
+                if toggle(ui, &mut app.wifi_only_downloads, tr!("settings-wifi-only-downloads")).changed() {
+                    crate::network::set_wifi_only_downloads(app.wifi_only_downloads);
+                }
+            });
+        }
         divider(ui);
         stereo_settings(app, ui);
         divider(ui);

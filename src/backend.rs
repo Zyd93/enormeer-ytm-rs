@@ -2419,6 +2419,10 @@ impl Backend {
     /// Returns the file, and whether this saved it (false: it was there already).
     /// `folder`: the album's or playlist's own it goes in.
     async fn download(&self, t: &Track, for_video: Option<String>, behind_player: bool, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<(PathBuf, bool)> {
+        // On mobile data with "Download on Wi-Fi only": wait for Wi-Fi.
+        while crate::network::downloads_wait() {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
         // One save of a song at a time: one on its way already, this waits and takes its file.
         let _saving = loop {
             if self.batch.lock().unwrap().saving.insert(t.id.clone()) {
@@ -2584,7 +2588,8 @@ impl Backend {
     /// the solver it needs. Playback takes Opus where there is one (Premium's 774 at
     /// ~256 kbps, else 251); downloads stay AAC, which saves as a tagged .m4a.
     async fn resolve(&self, video_id: &str, best: bool) -> anyhow::Result<(Source, ResolvedStream)> {
-        let hq = best || self.hq.load(Ordering::Relaxed);
+        // On mobile data, normal quality unless Settings › Sound allows high there too.
+        let hq = best || (self.hq.load(Ordering::Relaxed) && crate::network::high_quality_allowed());
         if best
             && !self.jsc.ready()
             && let Some(session) = self.api.account()

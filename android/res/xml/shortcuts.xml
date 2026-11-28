@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_search">
+        <intent android:action="android.intent.action.VIEW" android:data="ytm-rs://app/search"
+            android:targetPackage="io.github.zyd93.enormeer" android:targetClass="io.github.zyd93.enormeer.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="liked" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_liked">
+        <intent android:action="android.intent.action.VIEW" android:data="ytm-rs://app/liked"
+            android:targetPackage="io.github.zyd93.enormeer" android:targetClass="io.github.zyd93.enormeer.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="recognize" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_recognize">
+        <intent android:action="android.intent.action.VIEW" android:data="ytm-rs://app/recognize"
+            android:targetPackage="io.github.zyd93.enormeer" android:targetClass="io.github.zyd93.enormeer.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="phone" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_phone">
+        <intent android:action="android.intent.action.VIEW" android:data="ytm-rs://app/phone"
+            android:targetPackage="io.github.zyd93.enormeer" android:targetClass="io.github.zyd93.enormeer.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -622,6 +622,9 @@ pub struct App {
     /// Songs end where they go silent for good.
     skip_silence: bool,
     high_quality: bool,
+    /// Android: downloads wait for Wi-Fi; high quality on mobile data too.
+    wifi_only_downloads: bool,
+    hq_on_mobile: bool,
     backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
@@ -971,6 +974,8 @@ impl App {
         let logged_in = backend.is_logged_in();
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
+        crate::network::set_wifi_only_downloads(get("wifi_only_downloads").is_none_or(|v| v == "1"));
+        crate::network::set_hq_on_mobile(get("hq_on_mobile").is_some_and(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
@@ -1109,6 +1114,8 @@ impl App {
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
+            wifi_only_downloads: get("wifi_only_downloads").is_none_or(|v| v == "1"),
+            hq_on_mobile: get("hq_on_mobile").is_some_and(|v| v == "1"),
             backup_stream,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
@@ -2428,6 +2435,8 @@ impl eframe::App for App {
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("high_quality", b(self.high_quality));
+        storage.set_string("wifi_only_downloads", b(self.wifi_only_downloads));
+        storage.set_string("hq_on_mobile", b(self.hq_on_mobile));
         storage.set_string("backup_stream", b(self.backup_stream));
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));

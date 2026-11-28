@@ -132,6 +132,10 @@ fn rail(app: &mut App) {
 /// each page it opens; the soft keyboard follows the focused text box.
 #[cfg(target_os = "android")]
 pub fn logic(app: &mut App, ctx: &egui::Context) {
+    // Shared links (YouTube, YouTube Music) and the app's shortcuts and tile.
+    for uri in crate::android::take_links() {
+        open_uri(app, ctx, &uri);
+    }
     // Dark status and navigation bar icons over light pages, light ones over dark.
     let light = crate::theme::light() && !app.np_open;
     let bars = egui::Id::new("android-light-bars");
@@ -199,4 +203,27 @@ mod tests {
         assert!((ins.ime - 960.0 / 3.6).abs() < 0.01);
         assert!(ins.ime > 200.0);
     }
+}
+
+/// `ytm-rs://app/<what>` from the launcher shortcuts and the Quick Settings tile, else a
+/// YouTube or YouTube Music link (or text with one in it) shared to the app.
+#[cfg(target_os = "android")]
+fn open_uri(app: &mut App, ctx: &egui::Context, uri: &str) {
+    use super::{Action, LibTab, Page};
+    match uri.strip_prefix("ytm-rs://app/").map(|s| s.trim_end_matches('/')) {
+        Some("search") => {
+            app.actions.push(Action::Go(Page::Home));
+            app.search_refocus = true;
+        }
+        Some("liked") => app.actions.push(Action::Go(Page::Library(LibTab::Songs))),
+        Some("phone") => app.actions.push(Action::Go(Page::Library(LibTab::Phone))),
+        Some("downloads") => app.actions.push(Action::Go(Page::Library(LibTab::Downloads))),
+        Some("recognize") => super::recognize::toggle(app),
+        Some(other) => log::info!("unknown shortcut {other}"),
+        None => match crate::link::parse(uri) {
+            Some(link) => app.actions.push(Action::OpenLink(link, false)),
+            None => log::info!("shared text without a link: {uri}"),
+        },
+    }
+    ctx.request_repaint();
 }

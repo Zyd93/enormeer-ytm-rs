@@ -534,6 +534,12 @@ settings-whats-new-in = What's new in { $version }
 
 settings-about-tagline = A fast, native YouTube Music client.
 settings-about-based-on = Based on ytm-rs
+settings-hq-on-mobile = High quality on mobile data
+settings-hq-on-mobile-desc = Off: songs stream at normal quality on mobile data, to save data, and at high quality on Wi-Fi.
+settings-wifi-only-downloads = Download on Wi-Fi only
+settings-wifi-only-downloads-desc = Downloads, including Liked songs kept downloaded, wait until the phone is on Wi-Fi.
+settings-auto-resume = Resume when headphones connect
+settings-auto-resume-desc = Music paused by unplugging headphones or leaving the car plays again when they come back, within half an hour.
 settings-battery-exempt = Keep playing on battery saver
 settings-battery-exempt-on = Android leaves the app out of battery optimization, so music keeps playing with battery saver on and the screen off. Some phones have their own battery manager too: check the app's settings page.
 settings-battery-exempt-off = Android may pause or close the app to save battery. Allow it to run in the background so the music keeps playing.

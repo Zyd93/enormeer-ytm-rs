@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_search">Search</string>
+    <string name="sc_liked">Liked songs</string>
+    <string name="sc_recognize">Recognize song</string>
+    <string name="sc_phone">On this phone</string>
+</resources>

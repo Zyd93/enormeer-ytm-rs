@@ -80,10 +80,8 @@ fn android_main(app: AndroidApp) {
     crate::stream::init_dev_hooks();
     crate::proxy::init(&files);
     // A jam link the app was opened with.
-    if let Some(uri) = take_launch_uri()
-        && let Some(code) = crate::deeplink::parse(&uri)
-    {
-        crate::deeplink::push(code);
+    if let Some(uri) = take_launch_uri() {
+        open_uri(uri);
     }
 
     let options = eframe::NativeOptions {
@@ -322,6 +320,15 @@ pub fn local_cover(media_id: &str) -> Option<String> {
     .flatten()
 }
 
+/// Whether music resumes when headphones or the car come back (Settings › Playback).
+pub fn auto_resume() -> bool {
+    call_string("autoResume").is_none_or(|s| s == "1")
+}
+
+pub fn set_auto_resume(on: bool) {
+    call_void("setAutoResume", &[if on { "1" } else { "0" }]);
+}
+
 /// Whether Android leaves the app out of battery optimization (it keeps playing with
 /// battery saver on and in Doze).
 pub fn battery_exempt() -> bool {
@@ -417,15 +424,28 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeAnswer(mut env: JN
     wake();
 }
 
-/// A jam link opened while the app runs (onNewIntent).
+/// A link the app was opened with or sent (onNewIntent, Share to the app): a jam goes to
+/// the jam, anything else (a YouTube or YouTube Music link, an app shortcut) to `take_links`.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeOpenUri(mut env: JNIEnv, _: JClass, uri: JString) {
-    if let Ok(uri) = env.get_string(&uri).map(String::from)
-        && let Some(code) = crate::deeplink::parse(&uri)
-    {
-        crate::deeplink::push(code);
+    if let Ok(uri) = env.get_string(&uri).map(String::from) {
+        open_uri(uri);
         wake();
     }
+}
+
+static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn open_uri(uri: String) {
+    match crate::deeplink::parse(&uri) {
+        Some(code) => crate::deeplink::push(code),
+        None => LINKS.lock().unwrap().push(uri),
+    }
+}
+
+/// Links and app shortcuts since the last call, for the UI to open.
+pub fn take_links() -> Vec<String> {
+    std::mem::take(&mut *LINKS.lock().unwrap())
 }
 
 /// The system bars, cutout, and IME moved (rotation, the keyboard): pixels, and the density.
@@ -464,6 +484,12 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeKey(_: JNIEnv, _: 
     }
     drop(typed);
     wake();
+}
+
+/// The network changed: whether it's metered (mobile data).
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeNetwork(_: JNIEnv, _: JClass, metered: jni::sys::jboolean) {
+    crate::network::set_metered(metered != 0);
 }
 
 /// Back: closes what's open (a dialog, the queue, the page history) before leaving.

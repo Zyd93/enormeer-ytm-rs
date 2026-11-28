@@ -575,7 +575,7 @@ impl Updater {
         std::thread::spawn(move || {
             let fetch = async {
                 let http = client()?;
-                let release: serde_json::Value = github_api(&http, &format!("{BY_TAG}{version}")).await?.json().await?;
+                let release: serde_json::Value = github_api(&http, &format!("{}{version}", if cfg!(target_os = "android") { BY_TAG.trim_end_matches('v').to_owned() + "android-" } else { BY_TAG.to_owned() })).await?.json().await?;
                 anyhow::Ok(release["body"].as_str().map(str::to_owned))
             };
             let body = match tokio::runtime::Builder::new_current_thread().enable_all().build() {

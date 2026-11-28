@@ -752,7 +752,7 @@ pub fn bottom_nav(app: &mut App, ui: &mut Ui, bottom_inset: f32) {
         if s > 0.01 {
             ui.painter().rect_filled(pill_r, 14.0, theme::with_alpha(accent, 0.20 * s));
         }
-        let fg = theme::lerp_color(theme::text_dim(), if s > 0.5 { theme::text() } else { theme::text() }, s);
+        let fg = theme::lerp_color(theme::text_dim(), theme::text(), s);
         icon_at(ui, pill_r.center(), glyph, 19.0, fg);
         let label_g = widgets::galley(ui, label, if selected { theme::semibold(11.0) } else { theme::regular(11.0) }, fg, col_w - 6.0);
         ui.painter().galley(pos2(rect.center().x - label_g.size().x / 2.0, rect.top() + 38.0), label_g, fg);

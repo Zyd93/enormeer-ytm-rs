@@ -33,6 +33,7 @@ pub struct Insets {
 
 /// Convert raw pixel insets `(left, top, right, bottom, ime, density)` into egui points
 /// at `zoom_factor`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn insets_from_raw(raw: (f32, f32, f32, f32, f32, f32), zoom_factor: f32) -> Insets {
     let (l, t, r, b, ime, density) = raw;
     let scale = (density * zoom_factor).max(0.5);

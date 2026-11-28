@@ -502,7 +502,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
         let art = Rect::from_center_size(pos2(body_rect.center().x, top_y + side / 2.0), Vec2::splat(side));
         let cs = &app.look().cover;
         let radius = cs.radius_pct.map_or(cs.radius, |p| p * side).clamp(4.0, side / 2.0);
-        widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur.max(24.0), cs.shadow.max(0.35).min(1.0));
+        widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur.max(24.0), cs.shadow.clamp(0.35, 1.0));
         let px = (side * ui.ctx().pixels_per_point()) as u32;
         widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
         let cover_resp = named(ui.interact(art, ui.scope_id().with(("phone-np-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
@@ -525,10 +525,8 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
         let like_resp = named(ui.interact(like_r, ui.scope_id().with("phone-np-like"), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") });
         let accent = app.accent_color();
         widgets::heart(ui, like_r.center(), 20.0, if liked { 1.0 } else { 0.0 }, if liked { accent } else { Color32::WHITE }, accent);
-        if like_resp.clicked() {
-            if let Some(act) = app.heard_like_action(!liked) {
-                app.actions.push(act);
-            }
+        if like_resp.clicked() && let Some(act) = app.heard_like_action(!liked) {
+            app.actions.push(act);
         }
         let dislike_resp = named(ui.interact(dislike_r, ui.scope_id().with("phone-np-dislike"), Sense::click()), if disliked { crate::tr!("ui-remove-dislike") } else { crate::tr!("ui-dislike-song") });
         super::vector::dislike(ui, dislike_r.center(), 19.0, disliked, if disliked { theme::RED } else { Color32::WHITE });

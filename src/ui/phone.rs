@@ -1,0 +1,142 @@
+//! Android: what a phone needs around the same UI. The system bars stay clear (the
+//! screen egui lays out is the part between them), Back closes what's open before
+//! leaving the app (playing on), the soft keyboard comes up for a text box and types
+//! into it, and a narrow screen keeps the sidebar to its rail.
+
+#[cfg(target_os = "android")]
+use super::App;
+
+/// Narrower than this, the sidebar stays a rail unless opened over the page.
+#[allow(dead_code)]
+pub const PHONE_W: f32 = 600.0;
+
+/// A phone-sized screen (Android only; the desktop's narrow windows keep their layout).
+pub fn is_phone(ctx: &egui::Context) -> bool {
+    cfg!(target_os = "android") && ctx.content_rect().width() < PHONE_W
+}
+
+#[cfg(target_os = "android")]
+pub fn input_hook(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    // The system bars and cutout: lay out between them. egui's points are dp here.
+    if let Some(screen) = raw.screen_rect {
+        let m = crate::android::insets();
+        raw.screen_rect = Some(egui::Rect::from_min_max(
+            screen.min + egui::vec2(m.left as f32, m.top as f32),
+            screen.max - egui::vec2(m.right as f32, m.bottom as f32),
+        ));
+    }
+    raw.events.extend(crate::android::take_typed());
+    // Back arrives as the key winit calls BrowserBack (NativeActivity takes the keys
+    // before Java's onBackPressed would see it).
+    let mut backs = crate::android::take_back();
+    raw.events.retain(|e| match e {
+        egui::Event::Key { key: egui::Key::BrowserBack, pressed, .. } => {
+            backs += u32::from(*pressed);
+            false
+        }
+        _ => true,
+    });
+    for _ in 0..backs {
+        back(app, ctx, raw);
+    }
+}
+
+/// Back: the innermost open thing first, as Escape does on the desktop, then the page
+/// history; with nothing left, the app goes to the background and the music plays on.
+#[cfg(target_os = "android")]
+fn back(app: &mut App, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    let escape = |raw: &mut egui::RawInput| {
+        for pressed in [true, false] {
+            raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+        }
+    };
+    let overlay = ctx.text_edit_focused()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer()).is_some()
+        || app.palette.is_open()
+        || app.dialog.is_some();
+    if overlay {
+        if ctx.text_edit_focused() {
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
+        escape(raw);
+    } else if app.queue_open {
+        app.queue_open = false;
+    } else if app.fullscreen || app.np_open || app.settings_open {
+        escape(raw);
+    } else if !app.back.is_empty() {
+        app.nav_back(ctx);
+    } else if !super::shell::is_rail(app) && is_phone(ctx) {
+        rail(app);
+    } else {
+        crate::android::move_to_back();
+    }
+    ctx.request_repaint();
+}
+
+/// The sidebar as its rail (themes that start as a rail have the setting the other way).
+#[cfg(target_os = "android")]
+fn rail(app: &mut App) {
+    app.sidebar_collapsed = !app.look().app.nav_item.rail;
+}
+
+/// Each frame: on a phone the sidebar starts as its rail and goes back to it after
+/// each page it opens (it's opened over the page from the menu button); the soft
+/// keyboard follows the focused text box.
+#[cfg(target_os = "android")]
+pub fn logic(app: &mut App, ctx: &egui::Context) {
+
+    // Dark status and navigation bar icons over light pages, light ones over dark.
+    let light = crate::theme::light() && !app.np_open;
+    let bars = egui::Id::new("android-light-bars");
+    if ctx.data(|d| d.get_temp::<bool>(bars)) != Some(light) {
+        crate::android::light_bars(light);
+        ctx.data_mut(|d| d.insert_temp(bars, light));
+    }
+    // Home while a video plays goes to picture-in-picture, as video apps do.
+    let pip = app.shown_video().is_some() && app.playing();
+    let pip_id = egui::Id::new("android-auto-pip");
+    if ctx.data(|d| d.get_temp::<bool>(pip_id)) != Some(pip) {
+        crate::android::auto_pip(pip);
+        ctx.data_mut(|d| d.insert_temp(pip_id, pip));
+    }
+    let pages = egui::Id::new("android-pages");
+    let depth = app.back.len();
+    let seen = ctx.data(|d| d.get_temp::<usize>(pages));
+    if is_phone(ctx) && seen != Some(depth) {
+        rail(app);
+    }
+    ctx.data_mut(|d| d.insert_temp(pages, depth));
+
+    let id = egui::Id::new("android-keyboard");
+    let want = ctx.text_edit_focused();
+    let shown = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if want != shown {
+        crate::android::soft_keyboard(want);
+        ctx.data_mut(|d| d.insert_temp(id, want));
+    }
+}
+
+/// Picture-in-picture: a window this small is Android's floating one.
+#[cfg(target_os = "android")]
+pub fn in_pip(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    r.width() < 340.0 && r.height() < 340.0
+}
+
+/// The picture-in-picture window: the music video while one plays, else the cover.
+/// Android puts its own play/pause, previous and next over it (the media session's).
+#[cfg(target_os = "android")]
+pub fn pip(app: &mut App, ui: &mut egui::Ui, now: f64) {
+    if app.shown_video().is_some() {
+        super::mini::video_pip(app, ui, now);
+        return;
+    }
+    let r = ui.ctx().content_rect();
+    ui.painter().rect_filled(r, 0.0, egui::Color32::BLACK);
+    if let Some(t) = app.current().cloned() {
+        let side = r.width().min(r.height());
+        let art = egui::Rect::from_center_size(r.center(), egui::Vec2::splat(side));
+        super::widgets::paint_cover(ui, art, &t.thumbs, 0.0, 1.0);
+    }
+}

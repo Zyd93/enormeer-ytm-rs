@@ -1,0 +1,73 @@
+# Enormeer ytm-rs on Android
+
+The same app as the desktop ([ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice, which this is based on): the same Rust code, interface, themes, lyrics, player and
+settings, built as a library that Android's `NativeActivity` loads. A thin Java layer
+(`android/java`) adds what only Android's own APIs can do. Rust reaches it through
+`src/android/`.
+
+## Build
+
+Requirements:
+
+- rustup with `aarch64-linux-android` (phones) and `x86_64-linux-android` (the emulator)
+- `cargo-ndk`
+- JDK 17
+- Android SDK with `platforms;android-35`, `build-tools;35.0.0` and `ndk;27.2.12479018`
+
+`~/.android-env.sh` sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME`. The scripts
+source it if it exists.
+
+```bash
+android/build.sh                              # android/out/enormeer-ytm-rs.apk, phones and emulator
+ABIS=arm64-v8a android/build.sh               # phones only (smaller, faster)
+PROFILE=dev ABIS=x86_64 android/run-emulator.sh   # debug build into a running emulator, plus a screenshot
+```
+
+The APK is signed with the debug key (`~/.android/debug.keystore`, created on first
+build). To sign with your own key, set `KEYSTORE`, `KS_PASS` and `KS_ALIAS`.
+
+The desktop builds as before (`cargo build`). The app now lives in `src/lib.rs`; `src/main.rs` only starts it.
+
+## Install on a phone
+
+1. Copy `android/out/enormeer-ytm-rs.apk` to the phone, or run `adb install -r android/out/enormeer-ytm-rs.apk`.
+2. Open it, and allow installing from that source when Android asks.
+3. On first start, allow notifications. That's where the player controls show while
+   the app is in the background.
+
+## What Android does differently, and why
+
+| Desktop | Android |
+|---|---|
+| Sign-in window (WebView2 / WebKitGTK, child process) | Google's or Spotify's page in Android's WebView (`WebLoginActivity`) |
+| Window, custom title bar | Full screen between the system bars; light or dark bar icons follow the page |
+| Sidebar | A rail on phone widths. The menu button opens it over the page, and it folds after you pick a page |
+| Player bar | Phone layout: the song with play and next, or the whole transport in Now playing |
+| Tray, close to tray | The playback notification (previous, play/pause, next, Recognize song, Quit). Back leaves the music playing |
+| MPRIS / SMTC / Now Playing | Android media session: lock screen, notification, headset, Bluetooth, car, watch |
+| Keep awake | Foreground playback service with wake and Wi-Fi locks, audio focus (calls pause it), pause when headphones are unplugged |
+| Battery | Asks to be left out of battery optimization on first start (Settings › General can ask again). The playback service stays in the foreground while paused, so battery saver, Doze and phone makers' battery managers leave the app alone |
+| Only YouTube Music and its own downloads | Also Library › On this phone: every song already on the phone (MP3, M4A/AAC, FLAC, Ogg Vorbis, WAV), played offline from its file |
+| Mini player | Picture-in-picture. Home while a music video plays opens it too |
+| Global hotkeys | Media keys through the media session. App shortcuts still work with a hardware keyboard |
+| File dialogs (rfd) | Android's document and folder pickers |
+| Downloads in ~/Music/ytm-rs | Shared `Music/ytm-rs`, visible to other music apps (WebM audio is saved as `.weba`) |
+| Recognize song: what the computer plays | What the phone hears, through the microphone (asks for permission) |
+| Open folder / file / link | Android intents. A theme's `.conf` opens in a text editor app |
+| System fonts, light/dark, language, time zone | Android's |
+| Jam links (`ytm-rs://jam/…`, https share link) | The same links open the app |
+| OpenGL or wgpu | OpenGL ES 3 |
+| Self-updater | Not on Android: install a newer APK over it |
+| Discord status, app icon switcher | Not on Android (Discord has no local connection there; launcher icons are fixed) |
+| yt-dlp + Node fallback | Not on Android (it can't run downloaded programs). Songs play through the same in-app QuickJS path as the desktop. Only the rare fallback for age-restricted songs on non-Premium accounts is missing |
+| Screen readers (AccessKit) | Not yet: eframe supports it only with GameActivity, which needs androidx |
+
+## Layout of the Android parts
+
+- `src/android/mod.rs`: `android_main`, JNI bridge, insets, soft keyboard, Back, requests answered from Java
+- `src/android/{login,turnstile,tray,node,pick}.rs`: Android versions of the desktop modules with the same API
+- `src/ui/phone.rs`: phone layout glue (insets, Back, keyboard, rail, picture-in-picture)
+- `vendor/souvlaki/src/platform/android`: media session backend
+- `vendor/eframe`, `vendor/winit`: keep the app's logic running while Android has taken the window away (background), and keep drawing while paused but visible (picture-in-picture)
+- `vendor/rquickjs-sys`: QuickJS bindings for the Android targets
+- `android/java`: `MainActivity` (NativeActivity), `Bridge`, `PlaybackService`, `WebLoginActivity`, `Turnstile`, `Pickers`, `KeyboardView`, `FilesProvider`, `MediaButtonReceiver`

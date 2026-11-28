@@ -1,0 +1,402 @@
+package io.github.zyd93.enormeer;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * Keeps the music going with the app in the background or the screen off: a
+ * foreground service with the media session (lock screen, notification, headset,
+ * Bluetooth, Android Auto, watches), audio focus (a call or another app's sound
+ * pauses it), a pause when headphones come out, and wake and Wi-Fi locks while playing.
+ * The audio itself plays in the Rust engine; this only keeps Android from stopping it.
+ */
+public class PlaybackService extends Service {
+    private static final String CHANNEL = "playback";
+    private static final int NOTIFICATION = 1;
+    private static final String ACTION = "io.github.zyd93.enormeer.ACTION";
+
+    static Context app;
+    static MediaSession session;
+    static PlaybackService running;
+    static final Handler ui = new Handler(Looper.getMainLooper());
+
+    static String title = "", artist = "", album = "", cover = "";
+    static long duration = -1;
+    static Bitmap art;
+    static int state; // 0 stopped, 1 paused, 2 playing
+    static long position = -1;
+    static boolean shuffleOn;
+    static int repeatMode;
+
+    private PowerManager.WakeLock wake;
+    private WifiManager.WifiLock wifi;
+    private AudioFocusRequest focus;
+    private boolean resumeOnGain;
+    private boolean noisyRegistered;
+
+    // ---- from Rust (any thread)
+
+    static void metadata(Context c, String t, String a, String al, String cov, long dur) {
+        ui.post(() -> {
+            ensureSession(c);
+            boolean newCover = !cov.equals(cover);
+            title = t; artist = a; album = al; cover = cov; duration = dur;
+            if (newCover) {
+                art = null;
+                loadArt(cov);
+            }
+            pushMetadata();
+            refresh();
+        });
+    }
+
+    static void playback(Context c, int s, long pos) {
+        ui.post(() -> {
+            ensureSession(c);
+            int was = state;
+            state = s;
+            position = pos;
+            pushState();
+            if (s == 0) {
+                stop(c);
+                return;
+            }
+            if (s == 2 && running == null) {
+                Intent i = new Intent(c, PlaybackService.class);
+                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+            } else {
+                refresh();
+            }
+            if (running != null && was != s) running.onPlayingChanged(s == 2);
+        });
+    }
+
+    static void shuffle(boolean on) {
+        ui.post(() -> { shuffleOn = on; pushState(); });
+    }
+
+    static void repeat(int mode) {
+        ui.post(() -> { repeatMode = mode; pushState(); });
+    }
+
+    static void stop(Context c) {
+        ui.post(() -> {
+            state = 0;
+            if (running != null) running.stopSelf();
+            NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
+            nm.cancel(NOTIFICATION);
+            if (session != null) session.setActive(false);
+        });
+    }
+
+    static void mediaKey(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY: Bridge.nativeMediaEvent(0, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: Bridge.nativeMediaEvent(1, 0); break;
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: Bridge.nativeMediaEvent(2, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_NEXT: Bridge.nativeMediaEvent(3, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: Bridge.nativeMediaEvent(4, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_STOP: Bridge.nativeMediaEvent(5, 0); break;
+            default: break;
+        }
+    }
+
+    // ---- the session
+
+    static void ensureSession(Context c) {
+        if (session != null) return;
+        app = c.getApplicationContext();
+        session = new MediaSession(app, "ytm-rs");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { Bridge.nativeMediaEvent(0, 0); }
+            @Override public void onPause() { Bridge.nativeMediaEvent(1, 0); }
+            @Override public void onSkipToNext() { Bridge.nativeMediaEvent(3, 0); }
+            @Override public void onSkipToPrevious() { Bridge.nativeMediaEvent(4, 0); }
+            @Override public void onStop() { Bridge.nativeMediaEvent(1, 0); }
+            @Override public void onSeekTo(long pos) { Bridge.nativeMediaEvent(6, pos); }
+            @Override public void onFastForward() { Bridge.nativeMediaEvent(7, 10_000); }
+            @Override public void onRewind() { Bridge.nativeMediaEvent(8, 10_000); }
+            @Override public void onCustomAction(String action, android.os.Bundle extras) {
+                if ("shuffle".equals(action)) Bridge.nativeMediaEvent(9, shuffleOn ? 0 : 1);
+                else if ("repeat".equals(action)) Bridge.nativeMediaEvent(10, (repeatMode + 1) % 3);
+            }
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if (key != null && key.getAction() == KeyEvent.ACTION_DOWN) {
+                    mediaKey(key.getKeyCode());
+                    return true;
+                }
+                return super.onMediaButtonEvent(intent);
+            }
+        });
+        Intent open = new Intent(app, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        session.setSessionActivity(PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_IMMUTABLE));
+        Intent button = new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(app, MediaButtonReceiver.class);
+        session.setMediaButtonReceiver(PendingIntent.getBroadcast(app, 0, button, PendingIntent.FLAG_IMMUTABLE));
+
+        NotificationManager nm = (NotificationManager) app.getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Playing", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        app.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                switch (intent.getIntExtra("what", -1)) {
+                    case 0: Bridge.nativeMediaEvent(4, 0); break;
+                    case 1: Bridge.nativeMediaEvent(2, 0); break;
+                    case 2: Bridge.nativeMediaEvent(3, 0); break;
+                    case 3: Bridge.nativeTray(1); break;
+                    case 4: Bridge.nativeTray(2); break;
+                    default: break;
+                }
+            }
+        }, new IntentFilter(ACTION), Build.VERSION.SDK_INT >= 33 ? Context.RECEIVER_NOT_EXPORTED : 0);
+    }
+
+    static void pushMetadata() {
+        MediaMetadata.Builder b = new MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, album);
+        if (duration > 0) b.putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+        if (art != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+        session.setMetadata(b.build());
+    }
+
+    static void pushState() {
+        if (session == null) return;
+        int s = state == 2 ? PlaybackState.STATE_PLAYING : state == 1 ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED;
+        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+            | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
+            | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_STOP;
+        PlaybackState.Builder b = new PlaybackState.Builder()
+            .setActions(actions)
+            .setState(s, position < 0 ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : position, state == 2 ? 1f : 0f, SystemClock.elapsedRealtime());
+        b.addCustomAction(new PlaybackState.CustomAction.Builder("shuffle", shuffleOn ? "Shuffle on" : "Shuffle off",
+            android.R.drawable.ic_menu_rotate).build());
+        b.addCustomAction(new PlaybackState.CustomAction.Builder("repeat", repeatMode == 0 ? "Repeat off" : repeatMode == 1 ? "Repeat one" : "Repeat all",
+            android.R.drawable.ic_menu_revert).build());
+        session.setPlaybackState(b.build());
+        session.setActive(state != 0);
+    }
+
+    static void loadArt(final String url) {
+        if (url == null || url.isEmpty()) return;
+        new Thread(() -> {
+            Bitmap bmp = null;
+            try {
+                if (url.startsWith("localcover:")) {
+                    String path = Bridge.localCover(null, url.substring("localcover:".length()));
+                    if (path != null) bmp = BitmapFactory.decodeFile(path);
+                } else if (url.startsWith("http")) {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(10_000);
+                    conn.setReadTimeout(15_000);
+                    try (InputStream in = conn.getInputStream()) { bmp = BitmapFactory.decodeStream(in); }
+                } else {
+                    bmp = BitmapFactory.decodeFile(url.startsWith("file://") ? url.substring(7) : url);
+                }
+            } catch (Exception ignored) {
+            }
+            final Bitmap got = bmp;
+            ui.post(() -> {
+                if (!url.equals(cover) || got == null) return;
+                art = got;
+                pushMetadata();
+                refresh();
+            });
+        }, "cover-art").start();
+    }
+
+    static PendingIntent action(int what) {
+        Intent i = new Intent(ACTION).setPackage(app.getPackageName()).putExtra("what", what);
+        return PendingIntent.getBroadcast(app, 100 + what, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static Notification build() {
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(app, CHANNEL) : new Notification.Builder(app);
+        boolean playing = state == 2;
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        b.setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title.isEmpty() ? "Enormeer ytm-rs" : title)
+            .setContentText(artist)
+            .setSubText(album.isEmpty() ? null : album)
+            .setLargeIcon(art)
+            .setContentIntent(session.getController().getSessionActivity())
+            .setDeleteIntent(action(1))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Previous", action(0)).build())
+            .addAction(new Notification.Action.Builder(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                playing ? "Pause" : "Play", action(1)).build())
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", action(2)).build())
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_search, "Recognize song", action(3)).build())
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Quit", action(4)).build())
+            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        // Swiping away a paused song's notification doesn't play it: only the button does.
+        b.setDeleteIntent(null);
+        return b.build();
+    }
+
+    static void refresh() {
+        if (session == null || state == 0) return;
+        NotificationManager nm = (NotificationManager) app.getSystemService(NOTIFICATION_SERVICE);
+        nm.notify(NOTIFICATION, build());
+    }
+
+    // ---- the service
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ensureSession(this);
+        running = this;
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ytm-rs:playback");
+        wake.setReferenceCounted(false);
+        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        wifi = wm.createWifiLock(Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_HIGH_PERF : WifiManager.WIFI_MODE_FULL, "ytm-rs:playback");
+        wifi.setReferenceCounted(false);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
+            KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+            if (key != null && key.getAction() == KeyEvent.ACTION_DOWN) mediaKey(key.getKeyCode());
+        }
+        Notification n = build();
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        else startForeground(NOTIFICATION, n);
+        onPlayingChanged(state == 2);
+        return START_NOT_STICKY;
+    }
+
+    void onPlayingChanged(boolean playing) {
+        if (playing) {
+            wake.acquire(6 * 60 * 60 * 1000L);
+            wifi.acquire();
+            requestFocus();
+            listenNoisy(true);
+            Notification n = build();
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(NOTIFICATION, n);
+        } else {
+            if (wake.isHeld()) wake.release();
+            if (wifi.isHeld()) wifi.release();
+            listenNoisy(false);
+            // Paused: still a foreground service, so battery saver, Doze and the phone
+            // maker's task killers leave the app (and the song, where it stopped) alone.
+            refresh();
+        }
+    }
+
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
+        switch (change) {
+            case AudioManager.AUDIOFOCUS_LOSS:
+                resumeOnGain = false;
+                Bridge.nativeMediaEvent(1, 0);
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                resumeOnGain = state == 2;
+                Bridge.nativeMediaEvent(1, 0);
+                break;
+            case AudioManager.AUDIOFOCUS_GAIN:
+                if (resumeOnGain) Bridge.nativeMediaEvent(0, 0);
+                resumeOnGain = false;
+                break;
+            default:
+                // Ducking: Android lowers the volume itself.
+                break;
+        }
+    };
+
+    private void requestFocus() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (focus == null) {
+                focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setOnAudioFocusChangeListener(focusListener, ui)
+                    .setWillPauseWhenDucked(false)
+                    .build();
+            }
+            am.requestAudioFocus(focus);
+        } else {
+            am.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
+    }
+
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) Bridge.nativeMediaEvent(1, 0);
+        }
+    };
+
+    private void listenNoisy(boolean on) {
+        if (on && !noisyRegistered) {
+            registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            noisyRegistered = true;
+        } else if (!on && noisyRegistered) {
+            unregisterReceiver(noisy);
+            noisyRegistered = false;
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Swiped out of recents: the app (and its audio engine) is gone with it.
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public void onDestroy() {
+        listenNoisy(false);
+        if (wake != null && wake.isHeld()) wake.release();
+        if (wifi != null && wifi.isHeld()) wifi.release();
+        if (focus != null && Build.VERSION.SDK_INT >= 26) ((AudioManager) getSystemService(AUDIO_SERVICE)).abandonAudioFocusRequest(focus);
+        stopForeground(true);
+        if (running == this) running = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

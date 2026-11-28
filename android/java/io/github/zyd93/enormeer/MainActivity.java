@@ -55,6 +55,8 @@ public class MainActivity extends NativeActivity {
             return v.onApplyWindowInsets(insets);
         });
 
+        Backup.offer(this);
+        updates();
         if (Build.VERSION.SDK_INT <= 28) {
             Bridge.permission(this, "android.permission.WRITE_EXTERNAL_STORAGE");
         }
@@ -64,6 +66,13 @@ public class MainActivity extends NativeActivity {
         } else {
             askBatteryOnce();
         }
+    }
+
+    /** New versions on GitHub: now, and twice a day in the background. */
+    void updates() {
+        Updater.schedule(this);
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> Updater.check(app), "update-check").start();
     }
 
     /** First start: ask to be left out of battery optimization (Settings has it after). */
@@ -110,6 +119,10 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == Backup.PICK && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Backup.restore(this, data.getData());
+            return;
+        }
         Pickers.onResult(this, requestCode, resultCode, data);
     }
 

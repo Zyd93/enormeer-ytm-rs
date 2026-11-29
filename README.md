@@ -27,6 +27,7 @@
 - [Every Screen](#every-screen)
 - [Installation](#installation)
 - [In-App Updates](#in-app-updates)
+- [Built with AI](#built-with-ai)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
 
@@ -98,6 +99,15 @@ Enormeer runs on **Android 8.0 (Oreo) or newer**.
 ## In-App Updates
 
 Enormeer checks [Releases](https://github.com/Zyd93/enormeer-ytm-rs/releases/latest) automatically in the background and also lets you check manually under **Settings › Updates**. When an update is ready, you can watch download progress inline and install it with one tap — and if you ever move between builds signed with different keys, Enormeer automatically backs up your settings and history to `Download/enormeer-ytm-rs-backup.zip` and offers to restore them.
+
+---
+
+## Built with AI
+
+Enormeer was built with the help of AI coding assistants:
+
+- **Antigravity (Google DeepMind)** — Android UI redesign, phone/tablet/TV/car layouts, branding & logo design, emulator screenshots, README, and website.
+- **Claude (Anthropic)** — Android platform port, native playback & background service plumbing, in-app updater, local library, widget/overlay integrations, and device fixes.
 
 ---
 

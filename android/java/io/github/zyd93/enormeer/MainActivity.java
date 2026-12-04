@@ -184,9 +184,29 @@ public class MainActivity extends NativeActivity {
         Bridge.nativeConfigChanged();
     }
 
+    /**
+     * The app itself opening a screen (sign-in, Turnstile, a file picker, the share sheet,
+     * a settings page): Android calls onUserLeaveHint for that too, but it isn't leaving.
+     * Every start goes through here (startActivity included).
+     */
+    boolean openingOwn;
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        openingOwn = true;
+        super.startActivityForResult(intent, requestCode, options);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        openingOwn = false;
+    }
+
     @Override
     public void onUserLeaveHint() {
         super.onUserLeaveHint();
+        if (openingOwn) return;
         // Home while a video plays: keep watching in a small window.
         if (Bridge.autoPip && Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31) enterPip();
         else if (!Bridge.autoPip) leaveRunning();

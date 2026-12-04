@@ -24,8 +24,7 @@ pub struct Fetching(());
 impl Fetching {
     pub fn start() -> Self {
         if FETCHING.fetch_add(1, Ordering::AcqRel) == 0 {
-            #[cfg(target_os = "android")]
-            crate::android::fetching(true);
+            tell();
         }
         Fetching(())
     }
@@ -34,8 +33,20 @@ impl Fetching {
 impl Drop for Fetching {
     fn drop(&mut self) {
         if FETCHING.fetch_sub(1, Ordering::AcqRel) == 1 {
-            #[cfg(target_os = "android")]
-            crate::android::fetching(false);
+            tell();
         }
+    }
+}
+
+/// Android hears whether anything downloads now, under one lock: a start and an end on two
+/// threads can't arrive in the wrong order (and leave the lock off mid-download).
+fn tell() {
+    static SENT: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let mut sent = SENT.lock().unwrap();
+    let now = FETCHING.load(Ordering::Acquire) > 0;
+    if *sent != now {
+        *sent = now;
+        #[cfg(target_os = "android")]
+        crate::android::fetching(now);
     }
 }

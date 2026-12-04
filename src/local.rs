@@ -87,13 +87,31 @@ pub fn songs() -> Listing {
     Listing::Songs(Vec::new())
 }
 
+/// The index of the phone's songs, read when a song needs it before Library › On this
+/// phone was opened (a queue put back after a restart): only with the permission already
+/// given, never asking for it from here.
+fn ensure_index() {
+    #[cfg(target_os = "android")]
+    {
+        if !INDEX.read().unwrap().is_empty() {
+            return;
+        }
+        let permission = if crate::android::sdk() >= 33 { "android.permission.READ_MEDIA_AUDIO" } else { "android.permission.READ_EXTERNAL_STORAGE" };
+        if crate::android::has_permission(permission) {
+            let _ = songs();
+        }
+    }
+}
+
 /// The song's file.
 pub fn path(id: &str) -> Option<PathBuf> {
+    ensure_index();
     INDEX.read().unwrap().get(id).map(|e| e.path.clone()).filter(|p| p.is_file())
 }
 
 /// The song's audio, read whole, for the player. Its format is found from the file.
 pub fn open(id: &str) -> Option<Arc<Shared>> {
+    ensure_index();
     let (path, duration_ms) = INDEX.read().unwrap().get(id).map(|e| (e.path.clone(), e.duration_ms))?;
     let data = std::fs::read(&path).inspect_err(|e| log::warn!("{id}: can't read {}: {e}", path.display())).ok()?;
     log::info!("{id}: playing {}", path.display());

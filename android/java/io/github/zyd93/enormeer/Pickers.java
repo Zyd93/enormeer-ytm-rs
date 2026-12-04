@@ -27,8 +27,14 @@ final class Pickers {
     private static final int FILES = 4101, FOLDER = 4102;
     private static int pendingId;
 
-    static void pickFiles(Activity a, int id, String exts, boolean many) {
+    /** A new request answers one still waiting (only one picker shows at a time). */
+    private static void begin(int id) {
+        if (pendingId != 0 && pendingId != id) Bridge.cancelled(pendingId);
         pendingId = id;
+    }
+
+    static void pickFiles(Activity a, int id, String exts, boolean many) {
+        begin(id);
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
         List<String> types = new ArrayList<>();
         for (String e : exts.split(",")) {
@@ -47,7 +53,7 @@ final class Pickers {
     }
 
     static void pickFolder(Activity a, int id) {
-        pendingId = id;
+        begin(id);
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         try {
             a.startActivityForResult(i, FOLDER);

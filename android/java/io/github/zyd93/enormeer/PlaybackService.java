@@ -370,7 +370,11 @@ public class PlaybackService extends Service {
             .addAction(new Notification.Action.Builder(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
                 playing ? "Pause" : "Play", action(1)).build())
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", action(2)).build())
-            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_search, "Recognize song", action(3)).build())
+            // Opens the app to listen: the microphone gives a background app silence.
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_search, "Recognize song", PendingIntent.getActivity(app, 103,
+                new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("ytm-rs://app/recognize"), app, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build())
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Quit", action(4)).build())
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
         return b.build();
@@ -432,6 +436,14 @@ public class PlaybackService extends Service {
             return START_NOT_STICKY;
         }
         foreground();
+        // Started for a song that already stopped (it failed at once): foreground for the
+        // moment Android asks, then gone, rather than an empty notification left behind.
+        if (state == 0) {
+            if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+            else stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         onPlayingChanged(state == 2);
         // Ended from outside while playing: Android starts it again (above).
         return START_STICKY;

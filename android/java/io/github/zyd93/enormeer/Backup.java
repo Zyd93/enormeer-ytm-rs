@@ -110,6 +110,9 @@ final class Backup {
         Intent again = new Intent(a, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         AlarmManager am = (AlarmManager) a.getSystemService(Context.ALARM_SERVICE);
         am.set(AlarmManager.RTC, System.currentTimeMillis() + 800, PendingIntent.getActivity(a, 5, again, PendingIntent.FLAG_IMMUTABLE));
-        android.os.Process.killProcess(android.os.Process.myPid());
+        // Android 10+ may not let it open itself from the background: say so.
+        android.widget.Toast.makeText(a.getApplicationContext(), "Restored. If Enormeer doesn't reopen by itself, open it again.", android.widget.Toast.LENGTH_LONG).show();
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+            () -> android.os.Process.killProcess(android.os.Process.myPid()), 1500);
     }
 }

@@ -560,7 +560,10 @@ impl WinitApp for GlowWinitApp<'_> {
         // ytm-rs: one logic pass now, so a repaint egui was waiting on is done and the
         // next request reaches the event loop (see `run_logic_without_window`).
         if cfg!(target_os = "android") {
-            self.run_logic_without_window()?;
+            // A quit asked for in this pass ends the loop (save_and_destroy has run).
+            if let EventResult::Exit = self.run_logic_without_window()? {
+                return Ok(EventResult::Exit);
+            }
         }
         Ok(EventResult::Save)
     }

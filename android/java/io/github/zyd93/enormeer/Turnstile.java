@@ -36,6 +36,13 @@ final class Turnstile {
         };
         final Runnable show = () -> {
             if (done[0] || dialog[0] != null) return;
+            // The screen went away meanwhile (the app plays on without one): no dialog.
+            if (a.isFinishing() || a.isDestroyed()) {
+                done[0] = true;
+                Bridge.failed(id, "the app isn't showing");
+                finish.run();
+                return;
+            }
             holder.removeView(web);
             dialog[0] = new AlertDialog.Builder(a).setTitle(title).setView(web)
                 .setOnCancelListener(d -> {

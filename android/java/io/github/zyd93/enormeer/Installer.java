@@ -69,15 +69,19 @@ public final class Installer extends BroadcastReceiver {
                 // The app is replaced (and this process with it).
                 break;
             case PackageInstaller.STATUS_FAILURE_CONFLICT:
-            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
                 // Signed with another key: back up, then the old app has to go first.
+                // (INCOMPATIBLE is a lower version, a missing ABI or a newer Android: an
+                // uninstall wouldn't help, so it's reported below as it is.)
                 Backup.export(c);
                 Bridge.nativeInstallFailed("This update has to replace the app. Your sign-in, settings and downloads are backed up in Download: uninstall Enormeer, install the update, and choose Restore when it starts.");
                 c.startActivity(new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 break;
             default: {
                 String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                Bridge.nativeInstallFailed(status == PackageInstaller.STATUS_FAILURE_ABORTED ? "Install cancelled" : "Install failed: " + msg);
+                String why = status == PackageInstaller.STATUS_FAILURE_ABORTED ? "Install cancelled" : "Install failed: " + msg;
+                Bridge.nativeInstallFailed(why);
+                // Seen whatever's on screen (the download stays ready to install).
+                android.widget.Toast.makeText(c, why, android.widget.Toast.LENGTH_LONG).show();
             }
         }
     }

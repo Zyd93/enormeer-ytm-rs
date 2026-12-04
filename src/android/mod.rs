@@ -179,9 +179,11 @@ fn bridge(env: &mut JNIEnv) -> jni::errors::Result<&'static GlobalRef> {
 pub fn with_bridge<T>(what: &str, f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Option<T> {
     let vm = vm()?;
     let mut env = vm.attach_current_thread().ok()?;
+    // In a local frame: android_main never returns to Java, so the strings and objects a
+    // call makes would otherwise pile up for the app's whole life.
     let result = bridge(&mut env).and_then(|class| {
         let class: &JClass = class.as_obj().into();
-        f(&mut env, class)
+        env.with_local_frame(16, |env| f(env, class))
     });
     match result {
         Ok(v) => Some(v),
@@ -228,6 +230,19 @@ fn call_void(name: &str, strings: &[&str]) {
         env.call_static_method(class, name, &sig, &args)?;
         Ok(())
     });
+}
+
+static NEW_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a new screen took over the running app since the last call.
+pub fn take_new_screen() -> bool {
+    NEW_SCREEN.swap(false, Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeNewScreen(_: JNIEnv, _: JClass) {
+    NEW_SCREEN.store(true, Ordering::Relaxed);
+    wake_now();
 }
 
 /// The link the activity was opened with (a jam link), taken so it's handled once.

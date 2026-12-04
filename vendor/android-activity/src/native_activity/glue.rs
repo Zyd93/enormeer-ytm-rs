@@ -1024,17 +1024,26 @@ fn rust_glue_entry(
                         // code to look up non-standard Java classes.
                         android_main(app);
                     })
-                    .unwrap_or_else(log_panic);
+                    .unwrap_or_else(|e| {
+                        log_panic(e);
+                        // ytm-rs: the app outlives its activities, so a panic here would leave a
+                        // process playing on with no app to control it (and one that can't
+                        // start the app again: a second event loop isn't allowed). It ends
+                        // instead; the crash report (panic file) tells what happened.
+                        std::process::exit(1);
+                    });
 
                     // Let JVM know that our Activity can be destroyed before detaching from the JVM
                     //
                     // "Note that this method can be called from any thread; it will send a message
                     //  to the main thread of the process where the Java finish call will take place"
-                    // ytm-rs: the activity now (the one it started with may be gone).
-                    let current = rust_glue.mutex.lock().unwrap().activity;
-                    if !current.is_null() {
-                        ndk_sys::ANativeActivity_finish(current);
+                    // ytm-rs: the activity now (the one it started with may be gone), under the
+                    // lock so it can't be deleted in between.
+                    let guard = rust_glue.mutex.lock().unwrap();
+                    if !guard.activity.is_null() {
+                        ndk_sys::ANativeActivity_finish(guard.activity);
                     }
+                    drop(guard);
                 }
 
                 *LIVE.lock().unwrap() = None;

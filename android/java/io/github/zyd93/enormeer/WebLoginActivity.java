@@ -89,7 +89,7 @@ public class WebLoginActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (!answered) {
+        if (!answered && !isChangingConfigurations()) {
             answered = true;
             Bridge.cancelled(id);
         }

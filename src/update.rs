@@ -835,6 +835,7 @@ impl Updater {
         let Some((state, asset)) = Self::android_state(&release) else {
             log::info!("update: {} is current (latest {tag}, or it has no APK yet)", current_version());
             let _ = std::fs::remove_file(self.known_path());
+            self.tidy_downloads(None);
             return Ok(State::UpToDate);
         };
         *self.apk.lock().unwrap() = Some(asset);
@@ -892,7 +893,10 @@ impl Updater {
                 anyhow::Ok(path)
             });
             match got {
-                Ok(installer) => this.set(State::Ready { version, installer }),
+                Ok(installer) => {
+                    this.tidy_downloads(Some(&installer));
+                    this.set(State::Ready { version, installer });
+                }
                 Err(e) => this.set(State::Failed(format!("{e:#}"))),
             }
         });
@@ -901,7 +905,27 @@ impl Updater {
     /// Android: the install ended without replacing the app (cancelled, or failed).
     #[cfg(target_os = "android")]
     pub fn install_failed(&self, why: String) {
+        // Cancelled, or Android wanted a permission first: the download is still good, so
+        // Install stays (Android showed why). Only a real failure drops it.
+        if matches!(self.state(), State::Ready { .. }) && !why.starts_with("Install failed") {
+            log::info!("update: not installed: {why}");
+            (self.wake)();
+            return;
+        }
         self.set(State::Failed(why));
+    }
+
+    /// Android: downloads other than `keep` (older APKs, broken-off parts) go.
+    #[cfg(target_os = "android")]
+    fn tidy_downloads(&self, keep: Option<&Path>) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            let old = p.extension().is_some_and(|x| x == "apk" || x == "part");
+            if old && keep != Some(p.as_path()) {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
     }
 
     /// Run the downloaded installer silently once this process has exited, then

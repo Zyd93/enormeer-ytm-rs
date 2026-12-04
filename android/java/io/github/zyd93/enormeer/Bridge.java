@@ -43,6 +43,8 @@ public final class Bridge {
     static native void nativeNetwork(boolean metered);
     static native void nativeInstallFailed(String why);
     static native void nativeAutoPlay(String mediaId);
+    /** A new screen took over the running app: settings made for the last one go again. */
+    static native void nativeNewScreen();
 
     /**
      * Whether the app's native side is loaded in this process. Android can start the
@@ -52,6 +54,8 @@ public final class Bridge {
     static volatile boolean ready;
     /** Songs picked in Android Auto before the app was running: handed over when it is. */
     static final java.util.List<String> pendingAutoPlay = new java.util.ArrayList<>();
+    /** When the first of those came: picks older than a minute aren't played any more. */
+    static long pendingSince;
 
     /** A media control (see nativeMediaEvent); with the app not running, play opens it. */
     static void media(int kind, long arg) {
@@ -78,7 +82,10 @@ public final class Bridge {
             nativeAutoPlay(mediaId);
             return;
         }
-        synchronized (pendingAutoPlay) { pendingAutoPlay.add(mediaId); }
+        synchronized (pendingAutoPlay) {
+            if (pendingAutoPlay.isEmpty()) pendingSince = android.os.SystemClock.elapsedRealtime();
+            pendingAutoPlay.add(mediaId);
+        }
         openApp();
     }
 
@@ -86,7 +93,10 @@ public final class Bridge {
     static void loaded() {
         ready = true;
         synchronized (pendingAutoPlay) {
-            for (String id : pendingAutoPlay) nativeAutoPlay(id);
+            // A song picked in the car a minute ago or more doesn't start now.
+            if (android.os.SystemClock.elapsedRealtime() - pendingSince < 60_000) {
+                for (String id : pendingAutoPlay) nativeAutoPlay(id);
+            }
             pendingAutoPlay.clear();
         }
     }
@@ -145,8 +155,6 @@ public final class Bridge {
     }
 
     public static String timeZone(Object passed) {
-        final Activity a = MainActivity.current;
-        if (a == null) return null;
         return TimeZone.getDefault().getID();
     }
 
@@ -340,7 +348,11 @@ public final class Bridge {
         });
     }
 
+    /** Kept for a new screen of the running app (MainActivity.onCreate). */
+    static volatile boolean keepOn;
+
     public static void keepScreenOn(Object passed, String on) {
+        keepOn = "1".equals(on);
         final Activity a = MainActivity.current;
         if (a == null) return;
         UI.post(() -> {
@@ -354,16 +366,22 @@ public final class Bridge {
         if (a == null) return null;
         MainActivity m = main(a);
         if (m == null) return "0";
-        final boolean[] ok = {false};
+        final boolean[] ok = {false, false}; // the answer, and whether it's in
         final Object lock = new Object();
         UI.post(() -> {
             synchronized (lock) {
                 ok[0] = m.enterPip();
+                ok[1] = true;
                 lock.notifyAll();
             }
         });
+        long until = System.currentTimeMillis() + 1000;
         synchronized (lock) {
-            try { lock.wait(1000); } catch (InterruptedException ignored) {}
+            while (!ok[1]) {
+                long left = until - System.currentTimeMillis();
+                if (left <= 0) break;
+                try { lock.wait(left); } catch (InterruptedException e) { break; }
+            }
         }
         return ok[0] ? "1" : "0";
     }
@@ -449,7 +467,8 @@ public final class Bridge {
 
     /** A song's cover from the media library, written to the cache once: its path, or null. */
     public static String localCover(Object passed, String mediaId) {
-        final Activity a = MainActivity.current;
+        // Without a screen too: the notification, lock screen and Android Auto show it.
+        final Context a = appContext();
         if (a == null) return null;
         File out = new File(a.getCacheDir(), "covers/" + mediaId + ".jpg");
         if (out.isFile()) return out.length() > 0 ? out.getAbsolutePath() : null;
@@ -528,8 +547,9 @@ public final class Bridge {
     }
 
     public static String versionName(Object passed) {
-        final Activity a = MainActivity.current;
-        return a == null ? null : Updater.installedVersion(a);
+        // Without a screen too: the update check runs in the background.
+        Context c = appContext();
+        return c == null ? null : Updater.installedVersion(c);
     }
 
     public static void installApk(Object passed, String path) {
@@ -578,32 +598,29 @@ public final class Bridge {
     }
 
     public static void clearCookies(Object passed, int id) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
         UI.post(() -> {
             CookieManager.getInstance().removeAllCookies(null);
             CookieManager.getInstance().flush();
         });
     }
 
+    // These need the app on screen. Without it they're answered at once: the Rust side
+    // waits for an answer, and one that never comes would hold it (and its locks) forever.
     public static void turnstile(Object passed, int id, String title, String url, String script) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
-        MainActivity m = MainActivity.current;
+        final MainActivity m = MainActivity.current;
+        if (m == null || m.isFinishing()) { failed(id, "the app isn't showing"); return; }
         UI.post(() -> Turnstile.start(m, id, title, url, script));
     }
 
     public static void pickFiles(Object passed, int id, String exts, String many) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
-        MainActivity m = MainActivity.current;
+        final MainActivity m = MainActivity.current;
+        if (m == null || m.isFinishing()) { failed(id, "the app isn't showing"); return; }
         UI.post(() -> Pickers.pickFiles(m, id, exts, "1".equals(many)));
     }
 
     public static void pickFolder(Object passed, int id) {
-        final Activity a = MainActivity.current;
-        if (a == null) return;
-        MainActivity m = MainActivity.current;
+        final MainActivity m = MainActivity.current;
+        if (m == null || m.isFinishing()) { failed(id, "the app isn't showing"); return; }
         UI.post(() -> Pickers.pickFolder(m, id));
     }
 

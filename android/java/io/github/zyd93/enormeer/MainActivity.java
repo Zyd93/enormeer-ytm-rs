@@ -32,12 +32,30 @@ public class MainActivity extends NativeActivity {
         // NativeActivity opens the library itself (dlopen), which Java's native method
         // lookup doesn't see: load it through Java too (the same library, opened once).
         System.loadLibrary("ytm_rs");
+        // The app may be running already (its last screen went, the music played on): this
+        // screen then takes it over, and what was set for the old one is sent again.
+        final boolean running = Bridge.ready;
         Bridge.loaded();
         ResumePlayer.hide(this);
         PlayerWidget.update(this);
         current = this;
         launchUri = uriOf(getIntent());
+        // Opened again from Recents (or recreated): the link it first came with is old.
+        if (savedInstanceState != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) launchUri = null;
         super.onCreate(savedInstanceState);
+        if (running) {
+            // The running app reads the launch link only when it starts: hand it over.
+            if (launchUri != null) {
+                Bridge.nativeOpenUri(launchUri);
+                launchUri = null;
+            }
+            Bridge.nativeNewScreen();
+            // Window settings that belonged to the old screen.
+            if (Bridge.keepOn) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Bridge.autoPip && Build.VERSION.SDK_INT >= 31) {
+                setPictureInPictureParams(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).setAutoEnterEnabled(true).build());
+            }
+        }
 
         // Drawn edge to edge; the app keeps its controls out of the bars (insets below).
         if (Build.VERSION.SDK_INT >= 30) {
@@ -62,7 +80,7 @@ public class MainActivity extends NativeActivity {
         Backup.offer(this);
         CrashReport.offer(this);
         updates();
-        if (Build.VERSION.SDK_INT <= 28) {
+        if (Build.VERSION.SDK_INT <= 29) {
             Bridge.permission(this, "android.permission.WRITE_EXTERNAL_STORAGE");
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {

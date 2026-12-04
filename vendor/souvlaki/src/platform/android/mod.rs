@@ -41,7 +41,9 @@ fn call(name: &str, sig: &str, args: &dyn Fn(&mut JNIEnv) -> Result<Vec<JObject<
     // SAFETY: the process's JavaVM and the activity's global reference, valid for its life.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }?;
     let mut env = vm.attach_current_thread()?;
-    let result = (|| -> Result<(), jni::errors::Error> {
+    // In a local frame: the thread (android_main) never returns to Java, so the strings a
+    // call makes would otherwise pile up.
+    let result = env.with_local_frame(16, |env| -> Result<(), jni::errors::Error> {
         let mut class = CLASS.lock().unwrap();
         if class.is_none() {
             let act = unsafe { JObject::from_raw(ctx.context().cast()) };
@@ -52,13 +54,13 @@ fn call(name: &str, sig: &str, args: &dyn Fn(&mut JNIEnv) -> Result<Vec<JObject<
         }
         let class: &JClass = class.as_ref().unwrap().as_obj().into();
         let act = unsafe { JObject::from_raw(ctx.context().cast()) };
-        let objs = args(&mut env)?;
+        let objs = args(env)?;
         let mut all = vec![JValue::Object(&act)];
         all.extend(objs.iter().map(JValue::Object));
         all.extend_from_slice(prims);
         env.call_static_method(class, name, sig, &all)?;
         Ok(())
-    })();
+    });
     if result.is_err() && env.exception_check().unwrap_or(false) {
         let _ = env.exception_describe();
         let _ = env.exception_clear();

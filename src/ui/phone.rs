@@ -193,6 +193,14 @@ pub fn logic(app: &mut App, ctx: &egui::Context) {
     for uri in crate::android::take_links() {
         open_uri(app, ctx, &uri);
     }
+    // A new screen took over the running app: what was set for the old one goes again.
+    if crate::android::take_new_screen() {
+        ctx.data_mut(|d| {
+            d.remove::<bool>(egui::Id::new("android-light-bars"));
+            d.remove::<bool>(egui::Id::new("android-auto-pip"));
+            d.remove::<bool>(egui::Id::new("android-keyboard"));
+        });
+    }
     // Dark status and navigation bar icons over light pages, light ones over dark.
     let light = crate::theme::light() && !app.np_open;
     let bars = egui::Id::new("android-light-bars");
@@ -342,7 +350,19 @@ fn auto(app: &mut App, ctx: &egui::Context) {
         ("downloads", app.downloads.as_deref().unwrap_or_default()),
         ("phone", app.phone.as_deref().unwrap_or_default()),
     ];
-    let key = lists.iter().map(|(_, l)| l.iter().map(|t| t.id.len() + t.id.as_bytes().first().copied().unwrap_or(0) as usize).sum::<usize>() + l.len() * 7919).sum::<usize>();
+    // Every id in order: a reordered queue is a new list (the car picks by position).
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (name, l) in &lists {
+            name.hash(&mut h);
+            for t in l.iter().take(200) {
+                t.id.hash(&mut h);
+                t.title.hash(&mut h);
+            }
+        }
+        h.finish() as usize
+    };
     let id = egui::Id::new("android-auto-lists");
     if ctx.data(|d| d.get_temp::<usize>(id)) != Some(key) {
         ctx.data_mut(|d| d.insert_temp(id, key));

@@ -91,9 +91,10 @@ final class CrashReport {
             new AlertDialog.Builder(a)
                 .setTitle("Enormeer stopped last time")
                 .setMessage("Enormeer crashed or stopped responding the last time it ran. Send a report to help fix it? "
-                    + "It has what went wrong, the app's version and your phone's model and Android version, nothing else. "
-                    + "You choose who it goes to.")
-                .setPositiveButton("Send report", (d, w) -> send(a, body))
+                    + "It has what went wrong, the app's version and your phone's model and Android version, nothing else, "
+                    + "and goes to the developer's crash inbox (Sentry).")
+                .setPositiveButton("Send report", (d, w) -> upload(a, body))
+                .setNeutralButton("Share instead", (d, w) -> send(a, body))
                 .setNegativeButton("No thanks", null)
                 .show();
         }, 1500);
@@ -174,6 +175,113 @@ final class CrashReport {
     }
 
     /** The report as a file through Android's share sheet. */
+    // ---- Sentry: the developer's crash inbox (project enormeer-android). The DSN's key
+    // only lets reports in; it can't read anything.
+    static final String DSN_KEY = "032d05ce23a74a3d08062e3a6313ee6f";
+    static final String ENVELOPE = "https://o4512541727326208.ingest.de.sentry.io/api/4512541736239184/envelope/";
+    static final String DSN = "https://" + DSN_KEY + "@o4512541727326208.ingest.de.sentry.io/4512541736239184";
+
+    /** "Send report": straight to Sentry; if that doesn't work, the share sheet. */
+    static void upload(Activity a, String body) {
+        final Context c = a.getApplicationContext();
+        new Thread(() -> {
+            boolean ok = postToSentry(c, body);
+            PlaybackService.ui.post(() -> {
+                if (ok) {
+                    android.widget.Toast.makeText(c, "Report sent. Thanks!", android.widget.Toast.LENGTH_SHORT).show();
+                } else if (!a.isFinishing() && !a.isDestroyed()) {
+                    android.widget.Toast.makeText(c, "Couldn't send it (no internet?). Share it instead.", android.widget.Toast.LENGTH_LONG).show();
+                    send(a, body);
+                }
+            });
+        }, "crash-report").start();
+    }
+
+    /** The report as a Sentry event (what failed, the app's version, the phone) with the
+     *  whole report attached. True when Sentry took it. */
+    static boolean postToSentry(Context c, String body) {
+        try {
+            String id = java.util.UUID.randomUUID().toString().replace("-", "");
+            String version = "?";
+            try {
+                version = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            } catch (Exception ignored) {
+            }
+            String kind = body.contains("== Not responding (ANR)") ? "anr"
+                : body.contains("== Native crash") ? "native"
+                : body.contains("== Rust panic") ? "rust"
+                : body.contains("== Java crash") ? "java" : "other";
+            org.json.JSONObject event = new org.json.JSONObject()
+                .put("event_id", id)
+                .put("timestamp", System.currentTimeMillis() / 1000.0)
+                .put("platform", "java")
+                .put("level", "fatal")
+                .put("logger", "crash-report")
+                .put("release", "enormeer@" + version)
+                .put("environment", "production")
+                .put("message", new org.json.JSONObject().put("formatted", headline(body, kind)))
+                .put("tags", new org.json.JSONObject().put("kind", kind).put("device", Build.MANUFACTURER + " " + Build.MODEL))
+                .put("contexts", new org.json.JSONObject()
+                    .put("device", new org.json.JSONObject().put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
+                        .put("family", Build.DEVICE).put("arch", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : ""))
+                    .put("os", new org.json.JSONObject().put("name", "Android").put("version", Build.VERSION.RELEASE)
+                        .put("build", String.valueOf(Build.VERSION.SDK_INT)))
+                    .put("app", new org.json.JSONObject().put("app_version", version).put("app_identifier", c.getPackageName())))
+                .put("extra", new org.json.JSONObject().put("report_start", body.length() > 8000 ? body.substring(0, 8000) : body));
+            byte[] ev = event.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] att = body.getBytes(StandardCharsets.UTF_8);
+            java.io.ByteArrayOutputStream env = new java.io.ByteArrayOutputStream();
+            env.write(new org.json.JSONObject().put("event_id", id).put("dsn", DSN).toString().getBytes(StandardCharsets.UTF_8));
+            env.write('\n');
+            env.write(new org.json.JSONObject().put("type", "event").put("length", ev.length).toString().getBytes(StandardCharsets.UTF_8));
+            env.write('\n');
+            env.write(ev);
+            env.write('\n');
+            env.write(new org.json.JSONObject().put("type", "attachment").put("length", att.length)
+                .put("filename", REPORT).put("content_type", "text/plain").toString().getBytes(StandardCharsets.UTF_8));
+            env.write('\n');
+            env.write(att);
+            env.write('\n');
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(ENVELOPE).openConnection();
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(30_000);
+            conn.setDoOutput(true);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/x-sentry-envelope");
+            conn.setRequestProperty("X-Sentry-Auth", "Sentry sentry_version=7, sentry_client=enormeer/" + version + ", sentry_key=" + DSN_KEY);
+            try (java.io.OutputStream out = conn.getOutputStream()) {
+                out.write(env.toByteArray());
+            }
+            int code = conn.getResponseCode();
+            conn.disconnect();
+            android.util.Log.i("enormeer", "crash report to Sentry: HTTP " + code);
+            return code / 100 == 2;
+        } catch (Exception e) {
+            android.util.Log.w("enormeer", "crash report to Sentry: " + e);
+            return false;
+        }
+    }
+
+    /** The report's first line of substance: the exception, panic or freeze it's about. */
+    static String headline(String body, String kind) {
+        String[] lines = body.split("\n");
+        for (int i = 0; i < lines.length; i++) {
+            String l = lines[i].trim();
+            if (!l.startsWith("== ")) continue;
+            // The line after a section header: the exception or panic message.
+            for (int j = i + 1; j < lines.length && j < i + 4; j++) {
+                String next = lines[j].trim();
+                if (!next.isEmpty() && !next.startsWith("== ")) {
+                    String what = l.substring(3).split(",")[0];
+                    String text = what + ": " + next;
+                    return text.length() > 200 ? text.substring(0, 200) : text;
+                }
+            }
+            return l.substring(3);
+        }
+        return "Enormeer " + kind + " report";
+    }
+
     static void send(Activity a, String body) {
         try {
             File f = new File(dir(a), REPORT);

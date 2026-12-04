@@ -526,7 +526,7 @@ impl Updater {
             log::warn!("update: the last update didn't install: {why} (see {})", dir.join("install.log").display());
             let _ = std::fs::remove_file(dir.join(FAILED));
         }
-        Self {
+        let this = Self {
             state: Arc::new(Mutex::new(State::Idle)),
             dir,
             wake: Arc::new(wake),
@@ -534,7 +534,46 @@ impl Updater {
             downloads: Default::default(),
             nightly: Arc::new(AtomicBool::new(nightly)),
             apk: Default::default(),
+        };
+        // Android: the newer release found last time, on show as the app opens (the check
+        // then looks again).
+        #[cfg(target_os = "android")]
+        this.restore_known();
+        this
+    }
+
+    /// Android: where the newest release found is kept, for the next start.
+    #[cfg(target_os = "android")]
+    fn known_path(&self) -> PathBuf {
+        self.dir.join("android-latest.json")
+    }
+
+    #[cfg(target_os = "android")]
+    fn restore_known(&self) {
+        let Ok(text) = std::fs::read_to_string(self.known_path()) else { return };
+        let Ok(release) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+        let Some((state, asset)) = Self::android_state(&release) else {
+            let _ = std::fs::remove_file(self.known_path());
+            return;
+        };
+        if let (State::Available { version, .. }, Some(body)) = (&state, release["body"].as_str()) {
+            self.notes.lock().unwrap().insert(version.clone(), Some(body.to_owned()));
         }
+        *self.apk.lock().unwrap() = Some(asset);
+        *self.state.lock().unwrap() = state;
+    }
+
+    /// Android: a release (GitHub's JSON) newer than this app, with its APK: `Available`.
+    #[cfg(target_os = "android")]
+    fn android_state(release: &serde_json::Value) -> Option<(State, serde_json::Value)> {
+        let tag = release["tag_name"].as_str().unwrap_or_default();
+        let version = tag.trim_start_matches("android-").trim_start_matches('v').to_owned();
+        if version.is_empty() || !newer(&version, &current_version()) {
+            return None;
+        }
+        let asset = release["assets"].as_array()?.iter().find(|x| x["name"].as_str().is_some_and(|n| n.ends_with(".apk")))?.clone();
+        let url = asset["browser_download_url"].as_str().unwrap_or_default().to_owned();
+        Some((State::Available { version, url }, asset))
     }
 
     /// Switch channel. What was found or downloaded for the other one is dropped; a
@@ -635,7 +674,11 @@ impl Updater {
         if matches!(self.state(), State::Checking | State::Downloading { .. } | State::Ready { .. }) {
             return;
         }
-        self.set(State::Checking);
+        // A newer version already known (Android: from last time) stays on show while
+        // this looks again.
+        if !matches!(self.state(), State::Available { .. }) {
+            self.set(State::Checking);
+        }
         let this = self.clone();
         std::thread::spawn(move || {
             let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -649,16 +692,23 @@ impl Updater {
                 if this.nightly.load(Relaxed) != nightly {
                     continue;
                 }
+                // A newer version already known stays on show when this one can't look
+                // (offline, rate limited).
+                let known = matches!(this.state(), State::Available { .. });
                 match result {
                     Ok(s) => this.set(s),
                     Err(e) => match e.downcast_ref::<RateLimited>() {
                         Some(&RateLimited(until)) => {
                             log::warn!("update check: GitHub's rate limit, trying again in {}s", until.saturating_duration_since(Instant::now()).as_secs());
-                            this.set(State::RateLimited { until });
+                            if !known {
+                                this.set(State::RateLimited { until });
+                            }
                         }
                         None => {
                             log::warn!("update check failed: {e:#}");
-                            this.set(State::Failed(format!("{e:#}")));
+                            if !known {
+                                this.set(State::Failed(format!("{e:#}")));
+                            }
                         }
                     },
                 }
@@ -782,19 +832,17 @@ impl Updater {
         if let Some(body) = release["body"].as_str() {
             self.notes.lock().unwrap().insert(version.clone(), Some(body.to_owned()));
         }
-        let current = current_version();
-        if version.is_empty() || !newer(&version, &current) {
-            log::info!("update: {current} is current (latest {tag})");
-            return Ok(State::UpToDate);
-        }
-        let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.ends_with(".apk")))) else {
-            log::info!("update: release {tag} has no APK yet");
+        let Some((state, asset)) = Self::android_state(&release) else {
+            log::info!("update: {} is current (latest {tag}, or it has no APK yet)", current_version());
+            let _ = std::fs::remove_file(self.known_path());
             return Ok(State::UpToDate);
         };
-        let url = asset["browser_download_url"].as_str().unwrap_or_default().to_owned();
-        *self.apk.lock().unwrap() = Some(asset.clone());
+        *self.apk.lock().unwrap() = Some(asset);
+        // Kept for the next start, so the update shows as the app opens.
+        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = std::fs::write(self.known_path(), release.to_string());
         log::info!("update: {version} is out");
-        Ok(State::Available { version, url })
+        Ok(state)
     }
 
     /// Android: download the available APK (with its progress in the state), check it,

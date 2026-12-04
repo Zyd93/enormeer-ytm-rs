@@ -356,7 +356,7 @@ impl App {
         let next = match u.state() {
             State::RateLimited { until } => now + until.saturating_duration_since(std::time::Instant::now()).as_secs_f64(),
             // Android: soon after it opens, so the update banner is there when you look.
-            _ => self.update_checked.map_or(if cfg!(target_os = "android") { 2.0 } else { 8.0 }, |t| t + 6.0 * 3600.0),
+            _ => self.update_checked.map_or(if cfg!(target_os = "android") { 0.0 } else { 8.0 }, |t| t + 6.0 * 3600.0),
         };
         let due = now >= next && !matches!(u.state(), State::Ready { .. });
         let enabled = self.auto_update && updatable() && dev_var("YTM_BACKGROUND").is_none_or(|_| dev_var("YTM_UPDATE_FORCE").is_some() || dev_var("YTM_UPDATE_FEED").is_some());

@@ -85,7 +85,6 @@ public class PlaybackService extends Service {
             int was = state;
             state = s;
             ResumePlayer.setResumable(c, s != 0);
-            if ((was != 0) != (s != 0)) hideFromRecents(c, s != 0);
             position = pos;
             pushState();
             if (s == 0) {
@@ -139,21 +138,6 @@ public class PlaybackService extends Service {
         if (state != 2 && !visible) {
             am.set(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + IDLE_CLOSE,
                 "enormeer:idle-close", idleClose, ui);
-        }
-    }
-
-    /**
-     * With a song loaded (playing or paused), the app isn't in Recents: some phones
-     * (ColorOS, and others) end the whole app when its card is swiped away or "Close all"
-     * is used, music or not. The player in the notifications (and the app's icon) bring
-     * it back; its ✕ ends it. With nothing loaded it's in Recents as usual.
-     */
-    static void hideFromRecents(Context c, boolean hide) {
-        try {
-            android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(ACTIVITY_SERVICE);
-            for (android.app.ActivityManager.AppTask t : am.getAppTasks()) t.setExcludeFromRecents(hide);
-        } catch (RuntimeException e) {
-            android.util.Log.w("enormeer", "recents: " + e);
         }
     }
 

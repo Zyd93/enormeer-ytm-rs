@@ -33,8 +33,6 @@ public class MainActivity extends NativeActivity {
         // lookup doesn't see: load it through Java too (the same library, opened once).
         System.loadLibrary("ytm_rs");
         Bridge.loaded();
-        // A new task (after the app was away) follows what's loaded, as the old one did.
-        PlaybackService.hideFromRecents(this, PlaybackService.state != 0);
         ResumePlayer.hide(this);
         PlayerWidget.update(this);
         current = this;
@@ -184,44 +182,11 @@ public class MainActivity extends NativeActivity {
         Bridge.nativeConfigChanged();
     }
 
-    /**
-     * The app itself opening a screen (sign-in, Turnstile, a file picker, the share sheet,
-     * a settings page): Android calls onUserLeaveHint for that too, but it isn't leaving.
-     * Every start goes through here (startActivity included).
-     */
-    boolean openingOwn;
-
-    @Override
-    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
-        openingOwn = true;
-        super.startActivityForResult(intent, requestCode, options);
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        openingOwn = false;
-    }
-
     @Override
     public void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (openingOwn) return;
         // Home while a video plays: keep watching in a small window.
         if (Bridge.autoPip && Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31) enterPip();
-        else if (!Bridge.autoPip) leaveRunning();
-    }
-
-    /**
-     * Left (Home, Recents, Back) with a song loaded: the app's card goes from Recents, the
-     * app and its music stay. Some phones (ColorOS and others) end the whole app when its
-     * card is swiped away or "Close all" is used, music or not; with no card there's
-     * nothing to swipe. The player in the notifications or the app's icon bring it back
-     * (the running app, as it was); its ✕ ends it.
-     */
-    void leaveRunning() {
-        if (PlaybackService.state == 0 || isInPictureInPictureMode()) return;
-        finishAndRemoveTask();
     }
 
     @Override

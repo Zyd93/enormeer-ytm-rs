@@ -11,6 +11,7 @@ pub fn on_screen() -> bool {
     ON_SCREEN.load(Ordering::Relaxed)
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn set_on_screen(on: bool) {
     ON_SCREEN.store(on, Ordering::Relaxed);
 }

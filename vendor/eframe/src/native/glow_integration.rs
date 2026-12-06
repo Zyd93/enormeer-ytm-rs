@@ -529,7 +529,11 @@ impl WinitApp for GlowWinitApp<'_> {
             return self.run_logic_without_window();
         }
         if let Some(running) = &mut self.running {
-            running.run_ui_and_paint(event_loop, window_id, mode)
+            // ytm-rs: frame timing, when asked for (crate::ytm_android::perf).
+            let start = std::time::Instant::now();
+            let r = running.run_ui_and_paint(event_loop, window_id, mode);
+            crate::ytm_android::perf::frame(start.elapsed());
+            r
         } else {
             Ok(EventResult::Wait)
         }

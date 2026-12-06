@@ -101,6 +101,10 @@ fn android_main(app: AndroidApp) {
         std::env::set_var("TMPDIR", &cache);
         std::env::set_var("HOME", &files);
     }
+    // Frame timing in the log (see eframe's ytm_android::perf), for tuning slow phones.
+    if files.join("perf").exists() {
+        eframe::ytm_android::perf::PERF.store(true, Ordering::Relaxed);
+    }
     let _ = DATA_DIR.set(files.clone());
     let _ = CACHE_DIR.set(cache);
     let _ = APP.set(app.clone());

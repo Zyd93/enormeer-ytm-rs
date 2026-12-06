@@ -627,4 +627,61 @@ pub mod ytm_android {
     /// The app quits: with no window, the logic pass saves and ends the event loop (a
     /// close request alone waits for a window event that never comes).
     pub static QUIT: AtomicBool = AtomicBool::new(false);
+
+    /// Frame timing for tuning slow phones: off unless `PERF` is set (the app turns it on
+    /// when a `perf` file is in its data folder). Every few seconds of steady drawing it
+    /// logs how many frames came, how far apart, and how long each took to make (the
+    /// app's code, layout, drawing and the swap to the screen).
+    pub mod perf {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        pub static PERF: AtomicBool = AtomicBool::new(false);
+
+        struct Window {
+            since: Option<Instant>,
+            last: Option<Instant>,
+            work: Vec<f32>,
+            gaps: Vec<f32>,
+        }
+
+        static W: Mutex<Window> = Mutex::new(Window { since: None, last: None, work: Vec::new(), gaps: Vec::new() });
+
+        pub fn frame(took: Duration) {
+            if !PERF.load(Ordering::Relaxed) {
+                return;
+            }
+            let now = Instant::now();
+            let mut w = W.lock().unwrap();
+            if let Some(last) = w.last {
+                let gap = now.duration_since(last).as_secs_f32() * 1000.0;
+                // A pause between bursts of drawing isn't a slow frame.
+                if gap < 250.0 {
+                    w.gaps.push(gap);
+                }
+            }
+            w.last = Some(now);
+            w.work.push(took.as_secs_f32() * 1000.0);
+            let since = *w.since.get_or_insert(now);
+            if now.duration_since(since) >= Duration::from_secs(3) {
+                let pct = |v: &mut Vec<f32>, q: f32| {
+                    if v.is_empty() {
+                        return 0.0;
+                    }
+                    v.sort_by(f32::total_cmp);
+                    v[((v.len() - 1) as f32 * q) as usize]
+                };
+                let n = w.work.len();
+                let (mut work, mut gaps) = (std::mem::take(&mut w.work), std::mem::take(&mut w.gaps));
+                let slow = gaps.iter().filter(|g| **g > 20.0).count();
+                log::info!(
+                    target: "ytm_rs::perf",
+                    "perf: {n} frames in 3 s; frame work median {:.1} ms, p95 {:.1} ms, max {:.1} ms; gap median {:.1} ms, p95 {:.1} ms; {slow} gaps over 20 ms",
+                    pct(&mut work, 0.5), pct(&mut work, 0.95), pct(&mut work, 1.0), pct(&mut gaps, 0.5), pct(&mut gaps, 0.95)
+                );
+                w.since = Some(now);
+            }
+        }
+    }
 }

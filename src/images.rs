@@ -218,10 +218,16 @@ struct Texture {
     drawn: Instant,
 }
 
+/// New textures made in one frame: a page of covers arriving together is spread over a
+/// few frames, so scrolling on a weak phone doesn't stop for the uploads.
+const NEW_PER_PASS: usize = 3;
+
 #[derive(Default)]
 struct TextureState {
     pass: u64,
     cache: HashMap<String, Texture>,
+    /// Textures made this frame.
+    made: usize,
 }
 
 /// Texture loader for `https://` images (and bundled previews). Unlike egui's default one it drops the
@@ -253,6 +259,10 @@ impl TextureLoader for Textures {
                 t.drawn = Instant::now();
                 return Ok(TexturePoll::Ready { texture: SizedTexture::new(t.handle.id(), t.size) });
             }
+            if state.made >= NEW_PER_PASS {
+                ctx.request_repaint();
+                return Ok(TexturePoll::Pending { size: None });
+            }
         }
         match ctx.try_load_image(uri, size_hint)? {
             ImagePoll::Pending { size } => Ok(TexturePoll::Pending { size }),
@@ -268,6 +278,7 @@ impl TextureLoader for Textures {
                     l.forget(uri);
                 }
                 let mut state = self.state.lock().unwrap();
+                state.made += 1;
                 let last_used = state.pass;
                 state.cache.insert(uri.to_owned(), Texture { handle, options, size, last_used, drawn: Instant::now() });
                 Ok(TexturePoll::Ready { texture })
@@ -286,6 +297,7 @@ impl TextureLoader for Textures {
     fn end_pass(&self, pass_index: u64) {
         let mut state = self.state.lock().unwrap();
         state.pass = pass_index;
+        state.made = 0;
         state.cache.retain(|_, t| t.handle.byte_size() < BIG || t.drawn.elapsed() < BIG_UNUSED);
         let mut total = state.cache.values().map(|t| t.handle.byte_size()).sum::<usize>();
         if total <= TEXTURE_BUDGET {

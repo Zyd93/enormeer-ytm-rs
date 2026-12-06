@@ -210,6 +210,7 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+#[derive(Clone, Copy)]
 pub struct Params {
     pub time: f32,
     /// 0..1 crossfade from the previous texture to the current one.
@@ -238,7 +239,54 @@ struct Gl {
     /// Uniform locations, looked up once: u_a, u_b, u_blend, u_time, u_intensity,
     /// u_scale, u_saturation, u_dim, u_resolution, u_contrast, u_dither, u_rotate, u_alpha.
     loc: [Option<glow::UniformLocation>; 13],
+    /// Android: drawn small and stretched up (see `Small`), made at the first paint.
+    small: Option<Small>,
 }
+
+/// Android: the background drawn at a fraction of the screen's resolution into a texture,
+/// then stretched over it. It's a blur, so on a phone's dense screen it looks the same, at
+/// a ninth of the work: drawn whole every frame, it was most of a weak phone's frame time
+/// (60 ms a frame scrolling Home with music on, 23 ms without it, on a software GPU). The
+/// texture is drawn again only when what it shows changes (the animation steps at most 30
+/// times a second), so scrolling over it mostly costs a copy.
+struct Small {
+    copy: glow::Program,
+    copy_tex: Option<glow::UniformLocation>,
+    slots: Vec<Slot>,
+    frame: u64,
+}
+
+/// One drawn background: a page's, a bar strip's, now playing's.
+struct Slot {
+    fbo: glow::Framebuffer,
+    tex: glow::Texture,
+    size: (i32, i32),
+    key: [u32; 13],
+    used: u64,
+}
+
+/// How much smaller than the screen the Android background is drawn, per side.
+const SMALL: i32 = 3;
+/// Different backgrounds kept drawn at once.
+const SLOTS: usize = 3;
+
+const COPY_FRAGMENT: &str = r#"
+precision mediump float;
+uniform sampler2D u_tex;
+IN vec2 v_uv;
+#if NEW_SHADER_INTERFACE
+out vec4 frag_color;
+#define FRAG frag_color
+#define TEX texture
+#else
+#define FRAG gl_FragColor
+#define TEX texture2D
+#endif
+void main() {
+  // The texture's row 0 is the bottom of what was drawn into it.
+  FRAG = TEX(u_tex, vec2(v_uv.x, 1.0 - v_uv.y));
+}
+"#;
 
 const UNIFORMS: [&str; 13] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution", "u_contrast", "u_dither", "u_rotate", "u_alpha"];
 
@@ -418,7 +466,7 @@ impl Background {
             let tex = [mk()?, mk()?];
             let loc = UNIFORMS.map(|n| gl.get_uniform_location(program, n));
             let this = Self {
-                gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc }))),
+                gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc, small: None }))),
                 pending: Default::default(),
                 live: Default::default(),
                 wgpu: false,
@@ -458,9 +506,30 @@ impl Background {
                     s.cur ^= 1;
                     upload(gl, s.tex[s.cur], &art);
                 }
+                let mut new_art = false;
                 if let Some(art) = live.lock().unwrap().take() {
                     upload(gl, s.tex[s.cur], &art);
+                    new_art = true;
                 }
+                if cfg!(target_os = "android") {
+                    if s.small.is_none() {
+                        s.small = Small::new(gl).map_err(|e| log::warn!("background: drawn full size: {e:#}")).ok();
+                    }
+                    if s.small.is_some() {
+                        paint_small(gl, s, &info, p, new_art);
+                        return;
+                    }
+                }
+                draw_background(gl, s, p, info.viewport_in_pixels().width_px as f32, info.viewport_in_pixels().height_px as f32);
+            }
+        });
+        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+    }
+}
+
+/// The background program over the current viewport and framebuffer.
+unsafe fn draw_background(gl: &glow::Context, s: &Gl, p: Params, w: f32, h: f32) {
+    unsafe {
                 gl.use_program(Some(s.program));
                 gl.bind_vertex_array(Some(s.vao));
                 let [a, b, blend, time, intensity, scale, saturation, dim, resolution, contrast, dither, rotate, alpha] = s.loc.each_ref();
@@ -481,17 +550,154 @@ impl Background {
                 gl.uniform_1_f32(dither.as_ref(), p.dither);
                 gl.uniform_1_f32(rotate.as_ref(), p.rotate);
                 gl.uniform_1_f32(alpha.as_ref(), p.alpha);
-                let vp = info.viewport_in_pixels();
-                gl.uniform_2_f32(resolution.as_ref(), vp.width_px as f32, vp.height_px as f32);
+                gl.uniform_2_f32(resolution.as_ref(), w, h);
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+}
+
+impl Small {
+    unsafe fn new(gl: &glow::Context) -> anyhow::Result<Self> {
+        let version = eframe::egui_glow::ShaderVersion::get(gl);
+        let header = format!(
+            "{}\n#define NEW_SHADER_INTERFACE {}\n{}\n",
+            version.version_declaration(),
+            version.is_new_shader_interface() as i32,
+            if version.is_new_shader_interface() { "#define IN in\n#define OUT out" } else { "#define IN varying\n#define OUT varying" }
+        );
+        unsafe {
+            let program = gl.create_program().map_err(anyhow::Error::msg)?;
+            let mut shaders = Vec::new();
+            for (kind, src) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, COPY_FRAGMENT)] {
+                let sh = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
+                gl.shader_source(sh, &format!("{header}{src}"));
+                gl.compile_shader(sh);
+                anyhow::ensure!(gl.get_shader_compile_status(sh), "copy shader: {}", gl.get_shader_info_log(sh));
+                gl.attach_shader(program, sh);
+                shaders.push(sh);
             }
-        });
-        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+            gl.link_program(program);
+            anyhow::ensure!(gl.get_program_link_status(program), "copy link: {}", gl.get_program_info_log(program));
+            for sh in shaders {
+                gl.detach_shader(program, sh);
+                gl.delete_shader(sh);
+            }
+            let copy_tex = gl.get_uniform_location(program, "u_tex");
+            Ok(Self { copy: program, copy_tex, slots: Vec::new(), frame: 0 })
+        }
     }
 
+    unsafe fn destroy(self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_program(self.copy);
+            for slot in self.slots {
+                gl.delete_framebuffer(slot.fbo);
+                gl.delete_texture(slot.tex);
+            }
+        }
+    }
+}
+
+/// What a slot shows: the parameters, its size and the art. Equal keys: the same picture.
+fn small_key(p: &Params, size: (i32, i32), cur: usize) -> [u32; 13] {
+    [
+        p.time.to_bits(), p.blend.to_bits(), p.intensity.to_bits(), p.saturation.to_bits(), p.dim.to_bits(), p.scale.to_bits(),
+        p.contrast.to_bits(), p.dither.to_bits(), p.rotate.to_bits(), p.alpha.to_bits(), size.0 as u32, size.1 as u32, cur as u32,
+    ]
+}
+
+/// The background into a small texture when what it shows changed, then that texture
+/// stretched over the viewport (with egui's blending and clip, as drawing it would).
+unsafe fn paint_small(gl: &glow::Context, s: &mut Gl, info: &egui::PaintCallbackInfo, mut p: Params, new_art: bool) {
+    let vp = info.viewport_in_pixels();
+    let size = ((vp.width_px + SMALL - 1) / SMALL, (vp.height_px + SMALL - 1) / SMALL);
+    if size.0 <= 0 || size.1 <= 0 {
+        return;
+    }
+    // The animation in steps of a 30th of a second: frames in between reuse the last.
+    p.time = (p.time * 30.0).floor() / 30.0;
+    let key = small_key(&p, size, s.cur);
+    unsafe {
+        // egui's framebuffer, before anything here binds one of ours.
+        let prev_fbo = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING);
+        let restore_fbo = || gl.bind_framebuffer(glow::FRAMEBUFFER, std::num::NonZeroU32::new(prev_fbo as u32).map(glow::NativeFramebuffer));
+        let small = s.small.as_mut().unwrap();
+        small.frame += 1;
+        let frame = small.frame;
+        // A slot already showing this, or the least recently used one (made if needed).
+        let found = small.slots.iter().position(|slot| slot.key == key && !new_art);
+        let index = match found {
+            Some(i) => i,
+            None => {
+                let i = if small.slots.len() < SLOTS {
+                    let Ok(tex) = gl.create_texture() else { return };
+                    let Ok(fbo) = gl.create_framebuffer() else {
+                        gl.delete_texture(tex);
+                        return;
+                    };
+                    small.slots.push(Slot { fbo, tex, size: (0, 0), key: [u32::MAX; 13], used: 0 });
+                    small.slots.len() - 1
+                } else {
+                    (0..small.slots.len()).min_by_key(|&i| small.slots[i].used).unwrap()
+                };
+                let slot = &mut small.slots[i];
+                if slot.size != size {
+                    gl.bind_texture(glow::TEXTURE_2D, Some(slot.tex));
+                    for (k, v) in [
+                        (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                        (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                    ] {
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+                    }
+                    gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, size.0, size.1, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(slot.fbo));
+                    gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(slot.tex), 0);
+                    restore_fbo();
+                    slot.size = size;
+                }
+                slot.key = key;
+                i
+            }
+        };
+        if found.is_none() {
+            // Into the slot's texture, then back to egui's framebuffer and state.
+            let mut prev_vp = [0i32; 4];
+            gl.get_parameter_i32_slice(glow::VIEWPORT, &mut prev_vp);
+            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+            let blend = gl.is_enabled(glow::BLEND);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(s.small.as_ref().unwrap().slots[index].fbo));
+            gl.viewport(0, 0, size.0, size.1);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
+            draw_background(gl, s, p, size.0 as f32, size.1 as f32);
+            restore_fbo();
+            gl.viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+            if scissor {
+                gl.enable(glow::SCISSOR_TEST);
+            }
+            if blend {
+                gl.enable(glow::BLEND);
+            }
+        }
+        let small = s.small.as_mut().unwrap();
+        small.slots[index].used = frame;
+        gl.use_program(Some(small.copy));
+        gl.bind_vertex_array(Some(s.vao));
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(small.slots[index].tex));
+        gl.uniform_1_i32(small.copy_tex.as_ref(), 0);
+        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+}
+
+impl Background {
     pub fn destroy(&self, gl: &glow::Context) {
-        if let Some(s) = self.gl.lock().unwrap().take() {
+        if let Some(mut s) = self.gl.lock().unwrap().take() {
             unsafe {
+                if let Some(small) = s.small.take() {
+                    small.destroy(gl);
+                }
                 gl.delete_program(s.program);
                 gl.delete_vertex_array(s.vao);
                 for t in s.tex {

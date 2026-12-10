@@ -1,4 +1,4 @@
-//! The Google and Spotify sign-in windows, and uploading songs to the account.
+//! The Google and Spotify sign-in windows, signing in with pasted cookies, and uploading songs to the account.
 
 use std::sync::atomic::Ordering;
 
@@ -85,3 +85,136 @@ impl App {
 
 /// File types YouTube Music accepts for upload.
 const UPLOAD_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wma"];
+
+/// The open "Sign in with cookies" box under its Settings row: how to get the header, a
+/// field to paste it in, and buttons for the browser and signing in. Returns `true` when
+/// the user submits a non-empty value. On a touch screen the field is touch sized; on
+/// Android a Paste button reads the clipboard (egui has no paste menu there), and the
+/// field stays in view above the soft keyboard.
+pub(super) fn cookie_paste_box(ui: &mut egui::Ui, text: &mut String, instructions: &str, hint: &str, url: &str, busy: bool) -> bool {
+    use crate::theme;
+    use egui::{RichText, Sense, vec2};
+
+    let touch = super::phone::is_touch(ui.ctx());
+    let h = if touch { 44.0 } else { 38.0 };
+    super::widgets::note(ui, instructions, theme::regular(12.5), theme::text_dim());
+    ui.add_space(8.0);
+    // The field fills the row; on Android a Paste button sits at its right, as Join does
+    // beside the Listen together code.
+    let row = ui.allocate_ui_with_layout(vec2(ui.available_width(), h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        #[cfg(target_os = "android")]
+        {
+            if super::widgets::pill(ui, crate::tr!("settings-paste"), None, false).clicked()
+                && let Some(clip) = crate::android::clipboard_text().filter(|c| !c.trim().is_empty())
+            {
+                *text = clip;
+            }
+            ui.add_space(8.0);
+        }
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        ui.painter().rect_filled(rect, if touch { 12.0 } else { 10.0 }, theme::glass(0.08));
+        let inner = rect.shrink2(vec2(if touch { 14.0 } else { 12.0 }, 4.0));
+        ui.put(
+            inner,
+            egui::TextEdit::singleline(text)
+                .id(egui::Id::unique("settings-cookie-input"))
+                .password(true)
+                .hint_text(RichText::new(hint).color(theme::text_faint()))
+                .font(theme::regular(if touch { 14.5 } else { 13.5 }))
+                .frame(egui::Frame::NONE)
+                .align(egui::Align2::LEFT_CENTER)
+                .desired_width(inner.width()),
+        )
+    });
+    let edit = row.inner;
+    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let can_submit = !busy && !text.trim().is_empty();
+    ui.add_space(8.0);
+    let mut submit = false;
+    let buttons = ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        if super::widgets::pill(ui, crate::tr!("settings-open-in-browser"), Some(theme::icon::LINK), false).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        if ui.add_enabled_ui(can_submit, |ui| super::widgets::pill(ui, crate::tr!("settings-sign-in"), None, true)).inner.clicked() {
+            submit = true;
+        }
+    });
+    // The sheet shrinks to above the soft keyboard as it slides up: keep the field and its
+    // buttons in sight, once each time the room left changes.
+    if edit.has_focus() {
+        let ins = super::phone::insets(ui.ctx());
+        let room = [ui.ctx().content_rect().height(), ins.ime, ins.bottom];
+        let seen = edit.id.with("room");
+        if ui.data(|d| d.get_temp::<[f32; 3]>(seen)) != Some(room) {
+            ui.data_mut(|d| d.insert_temp(seen, room));
+            ui.scroll_to_rect(row.response.rect.union(buttons.response.rect).expand(12.0), None);
+        }
+    }
+    submit || (enter && can_submit)
+}
+
+/// The Cookie header as pasted from browser DevTools, without an optional `Cookie:` prefix
+/// or outer quotes. Cookies hold no spaces, and the one-line paste box turns line breaks
+/// into spaces, so a header copied over several lines is put back together at each space:
+/// with `; ` where a new cookie (`name=…`) starts, and as is where it broke inside one.
+pub(super) fn normalize_cookie_header(raw: &str) -> String {
+    let mut header = unquote(raw.trim());
+    if let Some((name, rest)) = header.split_once(':')
+        && name.trim().eq_ignore_ascii_case("cookie")
+    {
+        header = unquote(rest.trim());
+    }
+    let mut out = String::new();
+    for part in header.split(char::is_whitespace).filter(|p| !p.is_empty()) {
+        let new_cookie = part.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        });
+        if new_cookie && !out.is_empty() && !out.ends_with(';') {
+            out.push(';');
+        }
+        if out.ends_with(';') {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// `s` without a pair of outer quotes (a lone quote stays).
+fn unquote(s: &str) -> &str {
+    s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map_or(s, str::trim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_cookie_header;
+
+    #[test]
+    fn cookie_header_strips_optional_header_prefix() {
+        assert_eq!(normalize_cookie_header("  SAPISID=abc; SID=xyz  "), "SAPISID=abc; SID=xyz");
+        assert_eq!(normalize_cookie_header("Cookie: SAPISID=abc; SID=xyz"), "SAPISID=abc; SID=xyz");
+        assert_eq!(normalize_cookie_header("cookie:  SAPISID=abc "), "SAPISID=abc");
+    }
+
+    #[test]
+    fn cookie_header_pasted_over_several_lines_is_joined() {
+        assert_eq!(normalize_cookie_header("SAPISID=abc\nSID=def"), "SAPISID=abc; SID=def");
+        // As the one-line paste box hands it over: line breaks turned into spaces.
+        assert_eq!(normalize_cookie_header("SAPISID=abc SID=def"), "SAPISID=abc; SID=def");
+        assert_eq!(normalize_cookie_header("SAPISID=ab cd;  SID=def ; X=1"), "SAPISID=abcd; SID=def; X=1");
+        assert_eq!(normalize_cookie_header("SAPISID=abc;\r\nSID=def;\n__Secure-1PAPISID=ghi"), "SAPISID=abc; SID=def; __Secure-1PAPISID=ghi");
+        assert_eq!(normalize_cookie_header("Cookie:\n  SAPISID=abc\n\n  SID=def\n"), "SAPISID=abc; SID=def");
+        // A line break inside a value or before a `;` joins as is.
+        assert_eq!(normalize_cookie_header("SAPISID=ab\ncd; SID=def"), "SAPISID=abcd; SID=def");
+        assert_eq!(normalize_cookie_header("SAPISID=abc\n; SID=def"), "SAPISID=abc; SID=def");
+    }
+
+    #[test]
+    fn cookie_header_drops_only_a_pair_of_outer_quotes() {
+        assert_eq!(normalize_cookie_header("\"SAPISID=abc; SID=def\""), "SAPISID=abc; SID=def");
+        assert_eq!(normalize_cookie_header("Cookie: \"SAPISID=abc\""), "SAPISID=abc");
+        assert_eq!(normalize_cookie_header("SAPISID=abc; X=\"q\""), "SAPISID=abc; X=\"q\"");
+        assert_eq!(normalize_cookie_header("X=\"q"), "X=\"q");
+    }
+}

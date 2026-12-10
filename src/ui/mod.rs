@@ -847,6 +847,9 @@ pub struct App {
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
+    /// Settings › Account: the Sign in with cookies box is open, and what's pasted in it.
+    cookie_import_open: bool,
+    cookie_input: String,
     toast: Option<(String, f64)>,
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
@@ -1301,6 +1304,8 @@ impl App {
             record_angle: 0.0,
             logged_in,
             signing_in: Default::default(),
+            cookie_import_open: false,
+            cookie_input: String::new(),
             transfer: transfer_handle,
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),

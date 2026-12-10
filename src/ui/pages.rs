@@ -2527,6 +2527,28 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                     sign_in = pill(ui, tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked();
                 }
             });
+            divider(ui);
+            let (title, desc) = (tr!("settings-sign-in-with-cookies"), tr!("settings-sign-in-with-cookies-desc"));
+            setting_row(ui, title, Some(desc), |ui| {
+                if pill(ui, tr!("settings-paste-cookies"), None, false).clicked() {
+                    app.cookie_import_open = !app.cookie_import_open;
+                }
+            });
+            // Hidden with its row when a settings search leaves the row out.
+            if app.cookie_import_open && filter_hit(&format!("{title} {desc}")) {
+                ui.add_space(4.0);
+                // A phone's browser has no developer tools to copy the header from.
+                let instructions = if super::phone::is_touch(ui.ctx()) { tr!("settings-cookie-instructions-phone") } else { tr!("settings-cookie-instructions") };
+                if super::account::cookie_paste_box(ui, &mut app.cookie_input, instructions, tr!("settings-cookie-hint"), "https://www.youtube.com/", busy) {
+                    let cookie = super::account::normalize_cookie_header(&app.cookie_input);
+                    if !cookie.is_empty() {
+                        app.backend.request(crate::backend::Req::SetCookie(cookie));
+                        app.cookie_input.clear();
+                        app.cookie_import_open = false;
+                    }
+                }
+                ui.add_space(12.0);
+            }
         }
     });
     if busy && !filtering() {

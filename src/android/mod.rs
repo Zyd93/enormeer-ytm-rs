@@ -341,6 +341,11 @@ pub fn soft_keyboard(show: bool) {
     call_void(if show { "showKeyboard" } else { "hideKeyboard" }, &[]);
 }
 
+/// The clipboard's text, if it holds any.
+pub fn clipboard_text() -> Option<String> {
+    call_string("clipboardText")
+}
+
 /// The phone's own audio output route for the device list ("Phone speaker", "Pixel Buds").
 pub fn audio_route() -> Option<String> {
     call_string("audioRoute")

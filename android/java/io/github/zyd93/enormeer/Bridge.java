@@ -2,6 +2,8 @@ package io.github.zyd93.enormeer;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -195,6 +197,21 @@ public final class Bridge {
         if (best == null) return "Phone speaker";
         CharSequence name = best.getProductName();
         return name == null ? "Headphones" : name.toString();
+    }
+
+    /** The clipboard's text, for a Paste button: egui has no paste menu on a touch screen. */
+    public static String clipboardText(Object passed) {
+        final Activity a = MainActivity.current;
+        if (a == null) return null;
+        try {
+            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm == null ? null : cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            CharSequence text = clip.getItemAt(0).coerceToText(a);
+            return text == null ? null : text.toString();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // ---- actions

@@ -144,7 +144,12 @@ public class MainActivity extends NativeActivity {
             l = insets.getSystemWindowInsetLeft();
             t = insets.getSystemWindowInsetTop();
             r = insets.getSystemWindowInsetRight();
-            b = insets.getSystemWindowInsetBottom();
+            // Before Android 11 the soft keyboard is part of the bottom inset: the stable one
+            // is the navigation bar alone, and anything over it is the keyboard (counted from
+            // the window's bottom, as Type.ime() is).
+            int bottom = insets.getSystemWindowInsetBottom();
+            b = Math.min(bottom, insets.getStableInsetBottom());
+            if (bottom > b) imeBottom = bottom;
         }
         try {
             Bridge.nativeInsets(l, t, r, b, imeBottom, density);

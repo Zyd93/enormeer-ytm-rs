@@ -2142,7 +2142,7 @@ pub(super) fn account_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(&mut column, |ui| {
                 let side_pad = if phone { 16 } else { 24 };
-                egui::Frame::new().inner_margin(egui::Margin { left: side_pad, right: side_pad, top: 18, bottom: (ins.bottom as i8 + 24).max(24) }).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: side_pad, right: side_pad, top: 18, bottom: (ins.bottom as i8).saturating_add(24).max(24) }).show(ui, |ui| {
                     // Profile card at the top.
                     let card_w = ui.available_width();
                     let (card_r, _) = ui.allocate_exact_size(vec2(card_w, 72.0), Sense::hover());

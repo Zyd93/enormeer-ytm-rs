@@ -1922,4 +1922,18 @@ mod tests {
         let variable = SysFamily { name: "Test".into(), faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
         assert_eq!(closest_face(&variable, 800.0).unwrap().wght, Some((100.0, 900.0)));
     }
+
+    /// The font atlas stays 4096 wide on a GPU that allows 16384, so it can't grow
+    /// toward ~860 MB before it's cleared (the vendored epaint's cap).
+    #[test]
+    fn the_font_atlas_is_at_most_4096_wide() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { max_texture_side: Some(16384), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            ui.label("x");
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(ctx.fonts(|f| f.font_image_size())[0], 4096);
+    }
 }

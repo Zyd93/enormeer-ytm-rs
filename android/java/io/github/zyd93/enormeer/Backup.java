@@ -1,9 +1,7 @@
 package io.github.zyd93.enormeer;
 
 import android.app.Activity;
-import android.app.AlarmManager;
 import android.app.AlertDialog;
-import android.app.PendingIntent;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -30,7 +28,7 @@ final class Backup {
     static final String NAME = "enormeer-ytm-rs-backup.zip";
     static final int PICK = 4103;
     /** Caches, which come back by themselves. */
-    static final String[] SKIP = {"thumbs", "ejs", "node", "updates", "webview"};
+    static final String[] SKIP = {"thumbs", "ejs", "node", "updates", "webview", "audio_cache", "lyrics_cache"};
 
     static void export(Context c) {
         try (OutputStream os = open(c); ZipOutputStream zip = new ZipOutputStream(os)) {
@@ -107,12 +105,8 @@ final class Backup {
             android.util.Log.w("enormeer", "restore: " + ex);
             return;
         }
-        Intent again = new Intent(a, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        AlarmManager am = (AlarmManager) a.getSystemService(Context.ALARM_SERVICE);
-        am.set(AlarmManager.RTC, System.currentTimeMillis() + 800, PendingIntent.getActivity(a, 5, again, PendingIntent.FLAG_IMMUTABLE));
-        // Android 10+ may not let it open itself from the background: say so.
-        android.widget.Toast.makeText(a.getApplicationContext(), "Restored. If Enormeer doesn't reopen by itself, open it again.", android.widget.Toast.LENGTH_LONG).show();
+        RestartActivity.start(a);
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-            () -> android.os.Process.killProcess(android.os.Process.myPid()), 1500);
+            () -> android.os.Process.killProcess(android.os.Process.myPid()), 500);
     }
 }

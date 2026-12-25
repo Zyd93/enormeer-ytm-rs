@@ -37,11 +37,14 @@ final class Pickers {
         begin(id);
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
         List<String> types = new ArrayList<>();
+        boolean unknown = false; // an ending Android has no type for (.lrc): any file, then
         for (String e : exts.split(",")) {
             if (e.isEmpty()) continue;
             String t = MimeTypeMap.getSingleton().getMimeTypeFromExtension(e);
-            if (t != null && !types.contains(t)) types.add(t);
+            if (t == null) unknown = true;
+            else if (!types.contains(t)) types.add(t);
         }
+        if (unknown) types.clear();
         i.setType(types.size() == 1 ? types.get(0) : "*/*");
         if (types.size() > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);

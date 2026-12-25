@@ -14,9 +14,9 @@ use reqwest::Url;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::innertube::Stream;
+use crate::innertube::{Stream, Want};
 use crate::locale::ENGLISH;
-use crate::jsc::Solver;
+use crate::jsc::{Player, Script, Solver};
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VERSION: &str = "1.20260707.12.00";
@@ -29,8 +29,18 @@ async fn checked(resp: reqwest::Response) -> anyhow::Result<reqwest::Response> {
         return Ok(resp);
     }
     let body = resp.text().await.unwrap_or_default();
+    Err(status_error(status, &body))
+}
+
+fn status_error(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     let said: String = body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
-    anyhow::bail!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+    anyhow::anyhow!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+}
+
+/// Whether an upload failed because the account already has that file: YouTube's upload
+/// server answers 409 Conflict to the same file a second time (#455).
+pub fn already_uploaded(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with(&format!("HTTP {}", reqwest::StatusCode::CONFLICT))
 }
 
 /// The signed-in Google session: the youtube.com cookies the sign-in window captured,
@@ -42,10 +52,19 @@ pub struct Session {
     /// Brand channel to act as (X-Goog-PageId), when it isn't the account's own.
     #[serde(default)]
     page_id: Option<String>,
+    /// A local namespace for private playlist metadata. Cookie rotation keeps it;
+    /// a new sign-in gets its own even if it uses the same browser account slot.
+    #[serde(default)]
+    cache_id: String,
     /// The signed-in browser's visitor ID: signed-in requests carry it, as the site's do,
     /// not an anonymous visitor's.
     #[serde(default)]
     pub visitor_data: Option<String>,
+    /// The Google account's own ID (from `datasyncId`), the same across sign-ins: what
+    /// the local listening history tells accounts apart by. Sessions saved before it
+    /// was kept get it on their next check.
+    #[serde(default)]
+    pub user: Option<String>,
     /// Cookies Google replaced while answering a request made from here (the Premium
     /// check, the web player), for the API to take into the session.
     #[serde(skip)]
@@ -84,7 +103,30 @@ const LEGACY: &str = "rustypipe_cache.json";
 
 impl Session {
     pub fn new(cookie: String, session_index: u32, page_id: Option<String>) -> Self {
-        Self { cookie, session_index, page_id, visitor_data: None, replaced: Default::default(), login: new_login() }
+        Self { cookie, session_index, page_id, cache_id: uuid::Uuid::new_v4().to_string(), visitor_data: None, user: None, replaced: Default::default(), login: new_login() }
+    }
+
+    pub fn cache_id(&self) -> &str {
+        &self.cache_id
+    }
+
+    /// Assign a persistent namespace to sessions saved before offline playlists.
+    fn add_cache_id(&mut self) -> bool {
+        if self.cache_id.is_empty() {
+            self.cache_id = uuid::Uuid::new_v4().to_string();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Which account and channel the local listening history files plays under: a short
+    /// hash, never the IDs themselves. `None` until the account's ID is known.
+    pub fn history_key(&self) -> Option<String> {
+        use sha2::Digest;
+        let user = self.user.as_deref()?;
+        let hash = sha2::Sha256::digest(format!("{user}|{}", self.page_id.as_deref().unwrap_or("")));
+        Some(hash[..8].iter().map(|b| format!("{b:02x}")).collect())
     }
 
     /// The brand channel this session acts as; `None` for the Google account's own.
@@ -99,12 +141,16 @@ impl Session {
 
     /// `None` when signed out. A session saved by an older version is carried over.
     pub fn load(data_dir: &Path) -> Option<Self> {
-        if let Some(s) = crate::vault::get(VAULT, data_dir).and_then(|b| serde_json::from_slice(&b).ok()) {
+        if let Some(mut s) = crate::vault::get(VAULT, data_dir).and_then(|b| serde_json::from_slice::<Self>(&b).ok()) {
+            if s.add_cache_id() {
+                s.save(data_dir);
+            }
             // No plain copy may outlive the move (an interrupted one, or an older version run since).
             Self::forget_plain(data_dir);
             return Some(s);
         }
-        if let Some(s) = std::fs::read(data_dir.join(FILE)).ok().and_then(|b| serde_json::from_slice::<Self>(&b).ok()) {
+        if let Some(mut s) = std::fs::read(data_dir.join(FILE)).ok().and_then(|b| serde_json::from_slice::<Self>(&b).ok()) {
+            s.add_cache_id();
             // Only delete the plain copies once the credential store has it.
             if s.save(data_dir) {
                 Self::forget_plain(data_dir);
@@ -342,9 +388,40 @@ impl Session {
         checked(send.timeout(std::time::Duration::from_secs(send_secs)).send().await?).await
     }
 
+    /// Whether the account has Premium, and which check said so: YouTube's top bar logo
+    /// (YouTube Premium), or YouTube Music's account menu (YouTube Music Premium, which
+    /// the logo doesn't show). Either one saying so is enough. The logo's no stands when
+    /// the account menu can't be read, as it did before that check; an error only counts
+    /// when the logo's check failed and the menu didn't say yes.
+    pub async fn premium(&self, http: &reqwest::Client) -> anyhow::Result<Option<PremiumFrom>> {
+        let (youtube, music) = tokio::join!(self.is_premium(http), self.has_music_premium(http));
+        match (youtube, music) {
+            (Ok(true), _) => Ok(Some(PremiumFrom::YouTube)),
+            (_, Ok(true)) => Ok(Some(PremiumFrom::Music)),
+            (Ok(false), Ok(false)) => Ok(None),
+            (Ok(false), Err(music)) => {
+                log::warn!("YouTube Music Premium check failed, taken as without it: {music:#}");
+                Ok(None)
+            }
+            (Err(e), Ok(false)) => Err(e),
+            (Err(youtube), Err(music)) => {
+                log::warn!("YouTube Music Premium check failed too: {music:#}");
+                Err(youtube)
+            }
+        }
+    }
+
+    /// Whether the account has YouTube Music Premium, from its account menu on
+    /// music.youtube.com (`music_premium_in_menu`).
+    async fn has_music_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
+        let body = json!({"context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}});
+        let resp = self.post(http, "https://music.youtube.com", "account/account_menu", ("67", VERSION, UA), body).await?;
+        music_premium_in_menu(&resp).ok_or_else(|| anyhow::anyhow!("no account menu"))
+    }
+
     /// Whether the account has YouTube Premium, read from the YouTube top bar logo
     /// the way yt-dlp does.
-    pub async fn is_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
+    async fn is_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
         const WEB: &str = "2.20260708.00.00";
         // English: the logo's tooltip is matched as English text below.
         let body = json!({"context": {"client": {"clientName": "WEB", "clientVersion": WEB, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}, "browseId": "FEwhat_to_watch"});
@@ -363,6 +440,7 @@ impl Session {
             return Err(crate::innertube::Refused {
                 status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
                 reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
+                over: crate::proxy::Over::Unknown,
             }
             .into());
         }
@@ -376,49 +454,56 @@ impl Session {
     /// (~5 s, once for each version); that's bounded by the download's read timeout and
     /// the solver's own time limit, and a failure isn't retried for 10 minutes.
     pub async fn feed(&self, http: &reqwest::Client, solver: &Solver, video_id: &str) -> anyhow::Result<Option<Feed>> {
-        let player = solver.player(http).await?;
+        let player = solver.player(http, Script::Web).await?;
         feed_of(&self.player(http, video_id, player.sts).await?)
     }
 
-    /// `opus`: Premium's Opus (774) first; otherwise AAC, which downloads save as .m4a.
-    pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, opus: bool) -> anyhow::Result<Audio> {
-        let player = solver.player(http).await?;
+    /// The stream `pick_format` takes for `want`.
+    pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, want: Want) -> anyhow::Result<Audio> {
+        let player = solver.player(http, Script::Web).await?;
         let resp = self.player(http, video_id, player.sts).await?;
         if let Some(feed) = feed_of(&resp)? {
             return Ok(Audio::Feed(feed));
         }
         let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let f = pick_format(formats, opus).ok_or_else(|| anyhow::anyhow!("no audio stream in web player response"))?;
+        let f = pick_format(formats, want).ok_or_else(|| anyhow::anyhow!("no audio stream in web player response"))?;
         log::info!("web music: {video_id} itag {} ({} kbps)", f["itag"], f["bitrate"].as_u64().unwrap_or(0) / 1000);
-        let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
-        let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
-        let loudness_db = crate::innertube::loudness(&resp, f);
-
-        // Either a plain URL, or `signatureCipher` = s=<challenge>&sp=<param>&url=<url>.
-        let (raw, cipher) = match f["url"].as_str() {
-            Some(u) => (u.to_owned(), None),
-            None => {
-                let c = f["signatureCipher"].as_str().ok_or_else(|| anyhow::anyhow!("format has no URL"))?;
-                let q: Vec<(String, String)> = Url::parse(&format!("http://x/?{c}"))?.query_pairs().into_owned().collect();
-                let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-                let url = get("url").ok_or_else(|| anyhow::anyhow!("cipher has no url"))?;
-                let s = get("s").ok_or_else(|| anyhow::anyhow!("cipher has no signature"))?;
-                (url, Some((s, get("sp").unwrap_or_else(|| "signature".into()))))
-            }
-        };
-        let mut url = Url::parse(&raw)?;
-        let mut pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
-        let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
-        let (n_out, sig_out) = solver.solve(&player, n, cipher.as_ref().map(|(s, _)| s.clone())).await?;
-        if let Some(n) = n_out {
-            pairs.iter_mut().filter(|(k, _)| k == "n").for_each(|(_, v)| *v = n.clone());
-        }
-        if let (Some(sig), Some((_, sp))) = (sig_out, cipher) {
-            pairs.push((sp, sig));
-        }
-        url.query_pairs_mut().clear().extend_pairs(pairs);
-        Ok(Audio::YouTube(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f) }))
+        Ok(Audio::YouTube(solved(solver, &player, &resp, f).await?))
     }
+}
+
+/// The stream of `resp`'s format `f`, the challenges on its URL solved with `player`, the
+/// one `resp` was asked for with.
+pub async fn solved(solver: &Solver, player: &Player, resp: &Value, f: &Value) -> anyhow::Result<Stream> {
+    let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
+    let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
+    let loudness_db = crate::innertube::loudness(resp, f);
+
+    // Either a plain URL, or `signatureCipher` = s=<challenge>&sp=<param>&url=<url>.
+    let (raw, cipher) = match f["url"].as_str() {
+        Some(u) => (u.to_owned(), None),
+        None => {
+            let c = f["signatureCipher"].as_str().ok_or_else(|| anyhow::anyhow!("format has no URL"))?;
+            let q: Vec<(String, String)> = Url::parse(&format!("http://x/?{c}"))?.query_pairs().into_owned().collect();
+            let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+            let url = get("url").ok_or_else(|| anyhow::anyhow!("cipher has no url"))?;
+            let s = get("s").ok_or_else(|| anyhow::anyhow!("cipher has no signature"))?;
+            (url, Some((s, get("sp").unwrap_or_else(|| "signature".into()))))
+        }
+    };
+    let mut url = Url::parse(&raw)?;
+    let mut pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
+    let (n_out, sig_out) = solver.solve(player, n, cipher.as_ref().map(|(s, _)| s.clone())).await?;
+    if let Some(n) = n_out {
+        pairs.iter_mut().filter(|(k, _)| k == "n").for_each(|(_, v)| *v = n.clone());
+    }
+    if let (Some(sig), Some((_, sp))) = (sig_out, cipher) {
+        pairs.push((sp, sig));
+    }
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+    let (itag, bitrate) = (f["itag"].as_u64().unwrap_or(0) as u32, crate::innertube::bitrate(f));
+    Ok(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f), itag, bitrate })
 }
 
 pub enum Audio {
@@ -432,6 +517,59 @@ pub struct Feed {
     /// As the feed gives it, often through a chain of tracking redirects.
     pub url: String,
     pub duration_ms: u64,
+}
+
+/// Which check found the account's Premium (`Session::premium`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PremiumFrom {
+    /// YouTube Premium: YouTube's top bar shows the Premium logo.
+    YouTube,
+    /// YouTube Music Premium: YouTube Music's account menu says so.
+    Music,
+}
+
+/// Whether YouTube Music's account menu (`account/account_menu`) is a member's: signed
+/// in, with no "Get Music Premium" entry (icon `UNLIMITED`, browse id `SPunlimited`,
+/// `/music_premium`) and with "Paid memberships" (icon `MONETIZATION_ON`, browse id
+/// `SPmemberships`, `/paid_memberships`). Matched by ids and icons, never by the
+/// translated titles. Both are asked for: a country without Music Premium offers no
+/// upgrade either. `None` when `menu` isn't an account menu at all.
+fn music_premium_in_menu(menu: &Value) -> Option<bool> {
+    fn all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(o) => {
+                for (k, v) in o {
+                    if k == key {
+                        out.push(v);
+                    }
+                    all(v, key, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| all(v, key, out)),
+            _ => {}
+        }
+    }
+    let find = |key: &str| {
+        let mut out = Vec::new();
+        all(menu, key, &mut out);
+        out
+    };
+    if find("multiPageMenuRenderer").is_empty() {
+        return None;
+    }
+    if find("activeAccountHeaderRenderer").is_empty() {
+        return Some(false);
+    }
+    let links = find("compactLinkRenderer");
+    let icon = |icon: &str| links.iter().any(|l| l["icon"]["iconType"] == icon);
+    let browse = find("browseEndpoint");
+    let page = |id: &str, path: &str| {
+        browse.iter().any(|b| b["browseId"] == id || b["canonicalBaseUrl"].as_str().is_some_and(|u| u.starts_with(path)))
+            || find("url").iter().any(|u| u.as_str().is_some_and(|u| u.contains(path)))
+    };
+    let upgrade = icon("UNLIMITED") || page("SPunlimited", "/music_premium");
+    let member = icon("MONETIZATION_ON") || page("SPmemberships", "/paid_memberships");
+    Some(!upgrade && member)
 }
 
 /// The web player's request for `video_id`. Without `sts` (the player script's
@@ -466,10 +604,14 @@ fn feed_of(resp: &Value) -> anyhow::Result<Option<Feed>> {
 
 /// The audio format to play, best first. Premium has 774 (Opus, ~256 kbps) and 141
 /// (AAC-LC, ~256 kbps); 251 and 140 are the ~128 kbps pair. Opus sounds better at the
-/// same bitrate, but 256 kbps of either beats 128 of the other. Without `opus` it's
-/// AAC only, which downloads save as a tagged .m4a.
-fn pick_format(formats: &[Value], opus: bool) -> Option<&Value> {
-    let itags: &[u64] = if opus { &[774, 141, 251, 140, 139] } else { &[141, 140, 139] };
+/// same bitrate, but 256 kbps of either beats 128 of the other, to play. A download
+/// takes the format it's saved in first: AAC only for an .m4a, Opus first for an .opus.
+pub fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
+    let itags: &[u64] = match want {
+        Want::Play => &[774, 141, 251, 140, 139],
+        Want::Aac => &[141, 140, 139],
+        Want::Opus => &[774, 251, 141, 140, 139],
+    };
     itags.iter().find_map(|itag| crate::innertube::audio_format(formats, *itag))
 }
 
@@ -480,6 +622,12 @@ fn is_opus(format: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_conflict_reads_as_already_uploaded() {
+        assert!(already_uploaded(&status_error(reqwest::StatusCode::CONFLICT, "")));
+        assert!(!already_uploaded(&status_error(reqwest::StatusCode::BAD_REQUEST, "")));
+    }
+
     use super::*;
 
     #[test]
@@ -490,6 +638,53 @@ mod tests {
         assert!(!has("SID=x; SAPISID="));
         assert!(!has("SAPISID= ; __Secure-1PAPISID="));
         assert!(!has("__Secure-3PAPISID=abc"));
+    }
+
+    /// An account menu as music.youtube.com sends it (trimmed): signed in when `header`,
+    /// with the menu's links, each an icon and a browse id.
+    fn account_menu(header: bool, links: &[(&str, &str, &str)]) -> Value {
+        let items: Vec<Value> = links
+            .iter()
+            .map(|(icon, id, path)| {
+                json!({"compactLinkRenderer": {
+                    "icon": {"iconType": icon},
+                    "title": {"runs": [{"text": "translated"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": id, "canonicalBaseUrl": path}},
+                }})
+            })
+            .collect();
+        let mut menu = json!({
+            "sections": [{"multiPageMenuSectionRenderer": {"items": items}}],
+            "style": "MULTI_PAGE_MENU_STYLE_TYPE_ACCOUNT",
+        });
+        if header {
+            menu["header"] = json!({"activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Someone"}]}}});
+        }
+        json!({"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": menu}, "popupType": "DROPDOWN"}}]})
+    }
+
+    #[test]
+    fn music_premium_is_read_from_the_account_menu() {
+        const CHANNEL: (&str, &str, &str) = ("ACCOUNT_BOX", "UCabc", "/channel/UCabc");
+        const UPGRADE: (&str, &str, &str) = ("UNLIMITED", "SPunlimited", "/music_premium");
+        const MEMBERSHIPS: (&str, &str, &str) = ("MONETIZATION_ON", "SPmemberships", "/paid_memberships");
+        const SETTINGS: (&str, &str, &str) = ("SETTINGS", "", "");
+        // A member: paid memberships, no upgrade.
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, MEMBERSHIPS, SETTINGS])), Some(true));
+        // Free: the upgrade, with or without paid memberships (a channel membership).
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, UPGRADE, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, UPGRADE, MEMBERSHIPS])), Some(false));
+        // Only by its icon, or only by its page, each still counts.
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("UNLIMITED", "", ""), MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("", "", "/music_premium"), MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("MONETIZATION_ON", "", "")])), Some(true));
+        // No upgrade and no memberships (a country without Music Premium): not a member.
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, SETTINGS])), Some(false));
+        // Signed out, the menu offers the upgrade and has no header.
+        assert_eq!(music_premium_in_menu(&account_menu(false, &[UPGRADE, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(false, &[MEMBERSHIPS])), Some(false));
+        // Not an account menu.
+        assert_eq!(music_premium_in_menu(&json!({"responseContext": {}})), None);
     }
 
     #[test]
@@ -518,21 +713,25 @@ mod tests {
     }
 
     #[test]
-    fn premium_plays_opus_first_and_downloads_stay_aac() {
+    fn premium_plays_opus_first_and_downloads_take_their_format() {
         let f = |itag: u64, mime: &str| json!({"itag": itag, "mimeType": mime});
         let (aac, opus) = ("audio/mp4; codecs=\"mp4a.40.2\"", "audio/webm; codecs=\"opus\"");
         let all = [f(140, aac), f(141, aac), f(249, opus), f(250, opus), f(251, opus), f(774, opus)];
-        let picked = |formats: &[Value], o: bool| pick_format(formats, o).map(|f| (f["itag"].as_u64().unwrap(), is_opus(f)));
-        assert_eq!(picked(&all, true), Some((774, true)));
-        assert_eq!(picked(&all, false), Some((141, false)));
-        // An account without 774 still gets 256 kbps, as AAC.
-        assert_eq!(picked(&all[..5], true), Some((141, false)));
-        // Without either 256 kbps stream: Opus 251 to play, AAC 140 to download.
+        let picked = |formats: &[Value], w: Want| pick_format(formats, w).map(|f| (f["itag"].as_u64().unwrap(), is_opus(f)));
+        assert_eq!(picked(&all, Want::Play), Some((774, true)));
+        assert_eq!(picked(&all, Want::Aac), Some((141, false)));
+        assert_eq!(picked(&all, Want::Opus), Some((774, true)));
+        // An account without 774 still plays 256 kbps, as AAC; an Opus download takes 251.
+        assert_eq!(picked(&all[..5], Want::Play), Some((141, false)));
+        assert_eq!(picked(&all[..5], Want::Opus), Some((251, true)));
+        // Without either 256 kbps stream: Opus 251 to play, AAC 140 to download as .m4a.
         let standard = [f(140, aac), f(251, opus)];
-        assert_eq!(picked(&standard, true), Some((251, true)));
-        assert_eq!(picked(&standard, false), Some((140, false)));
-        // Downloads never take Opus, even when it's all there is.
-        assert_eq!(picked(&[f(251, opus)], false), None);
+        assert_eq!(picked(&standard, Want::Play), Some((251, true)));
+        assert_eq!(picked(&standard, Want::Aac), Some((140, false)));
+        // An .m4a download never takes Opus, even when it's all there is; an .opus one
+        // takes AAC when that's all there is.
+        assert_eq!(picked(&[f(251, opus)], Want::Aac), None);
+        assert_eq!(picked(&[f(141, aac)], Want::Opus), Some((141, false)));
     }
 
     #[test]

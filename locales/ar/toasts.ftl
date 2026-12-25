@@ -10,8 +10,9 @@ likes-removed = { $count ->
    *[other] تمت إزالة { $count } إعجاب
 }
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = تعذّر التشغيل على { $name }: { $reason }
 airplay-unreachable = تعذّر الوصول إليه
 airplay-busy = مشغول بالتشغيل من جهاز آخر
@@ -24,6 +25,11 @@ airplay-clock-ports-linux = تأتي ساعته عبر منفذي UDP 319 و320�
 airplay-failed = حدث خطأ ما
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = فُقد مكبّر AirPlay
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = لن يبدأ التشغيل (إذا كان ضمن زوج ستيريو أو مجموعة، اخترها بدلاً من ذلك)
+cast-unreachable = تعذّر عليه الوصول إلى هذا الجهاز (قد يحظره جدار الحماية)
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = فُقد الاتصال بمكبّر صوت Chromecast
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.
@@ -43,7 +49,6 @@ recognize-no-match = لا يوجد تطابق
 recognize-no-match-line = لا يعرف Shazam هذه الأغنية
 recognize-failed = تعذّر التعرّف عليها
 recognize-unsupported = لا يستطيع هذا الحاسوب تسجيل ما يشغّله
-recognize-no-microphone = لا يستطيع Enormeer استخدام الميكروفون: اسمح بذلك في إعدادات التطبيق في Android
 recognize-headset-output = لا يمكن الاستماع إلى سمّاعة رأس. بدّل مخرج الصوت إلى المكبّرات وحاول مرة أخرى.
 recognize-no-device = لا يوجد مخرج صوت للاستماع إليه
 recognize-nothing-playing = لا شيء قيد التشغيل
@@ -64,3 +69,5 @@ recognize-play = تشغيل
 recognize-playlist = إضافة إلى قائمة التشغيل
 recognize-cancel = إلغاء
 recognize-dismiss = تجاهل
+toast-lyrics-saved = تم حفظ الكلمات
+toast-lyrics-reset-failed = تعذّرت إعادة ضبط الكلمات

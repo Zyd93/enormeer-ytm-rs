@@ -2,6 +2,7 @@
 //! animated background. The lyrics themselves are drawn by `karaoke` (a port of the
 //! better-lyrics renderer); this adds their toolbar and the plain-text fallback.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -148,15 +149,33 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     }
     let themed = !app.flat_bg;
     // A video has the background.
-    let on_video = (b.video_backdrop && app.video.as_ref().is_some_and(|(_, player)| player.is_some())).then_some(());
-    let over = ((app.art_brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
-    // Settings › Appearance › Background brightness goes on top of the theme's dimming.
-    let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * app.bg_brightness;
+    let on_video = (b.video_backdrop && app.video.as_ref().is_some_and(|(_, player, _)| player.is_some())).then_some(());
     let theme_fullscreen = b.fullscreen_fullbleed.filter(|_| app.fullscreen);
     let fullbleed_level = (theme_fullscreen.unwrap_or(b.np_dim) * app.bg_brightness).clamp(0.0, 1.0);
-    // Then darker still where the art would show too bright for the white text over it,
-    // unless the theme sets how bright its full-screen cover is (reCover: at full).
-    let readable = if app.dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(app.art_brightness * shown_level(b, art, fullbleed_level, app.fullscreen, auto_dim)) } else { 1.0 };
+    let (bg_brightness, dim_bright, fullscreen) = (app.bg_brightness, app.dim_bright, app.fullscreen);
+    // How art of a brightness is dimmed: the theme's dimming and the readable dimming.
+    let dims = |brightness: f32| {
+        let over = ((brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
+        // Settings › Appearance › Background brightness goes on top of the theme's dimming.
+        let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * bg_brightness;
+        // Then darker still where the art would show too bright for the white text over it,
+        // unless the theme sets how bright its full-screen cover is (reCover: at full).
+        let readable = if dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(brightness * shown_level(b, art, fullbleed_level, fullscreen, auto_dim)) } else { 1.0 };
+        (auto_dim, readable)
+    };
+    let (auto_dim, readable) = dims(app.art_brightness);
+    // While the art crossfades, the cover fading out keeps the dimming for its own
+    // brightness: with the new one's, a bright cover leaving for a dark one flashes white.
+    let blend = app.art_blend_at(now);
+    let prev = app.art_prev.clone();
+    let dim_prev = |dim: &dyn Fn(f32, f32) -> f32| if blend < 1.0 { prev.dim(|b| { let (a, r) = dims(b); dim(a, r) }) } else { dim(auto_dim, readable) };
+    let readable_prev = dim_prev(&|_, readable| readable);
+    // Without its art it's a flat colour, about as dark as the theme's own.
+    theme::set_behind(match (app.flat_bg, art || b.fullbleed(app.fullscreen)) {
+        (true, _) => super::shell::base_color(app),
+        (_, true) => Color32::from_gray((app.bg.as_ref().map_or(app.art_brightness, |bg| bg.light()) * shown_level(b, art, fullbleed_level, fullscreen, auto_dim) * readable * 255.0) as u8),
+        _ => look.solid(),
+    });
     if themed && let (Some(layer), Some(bg)) = (b.layer, app.bg.as_ref()) {
         // The theme's still cover under everything, pulsing if it does.
         // On the background's clock, so Settings › Appearance › Background speed moves it too.
@@ -165,7 +184,9 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         let rotate = if layer.rotate_secs > 0.0 { (t / layer.rotate_secs as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
         // Turning, it needs room for its corners.
         let room = if layer.rotate_secs > 0.0 { 1.45 } else { 1.0 };
-        bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
+        let dim = |auto_dim: f32, readable: f32| (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable;
+        bg.note_dims(dim_prev(&dim), dim(auto_dim, readable));
+        bg.paint(&painter, rect, Params { time: 0.0, blend, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: dim(auto_dim, readable), dim_prev: dim_prev(&dim), scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
         if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.playing() {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
@@ -173,11 +194,12 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     if themed && b.mode == BgMode::CoverFullbleed {
         painter.rect_filled(rect, 0.0, look.solid());
     } else if themed && let Some(bg) = app.bg.as_ref().filter(|_| art) {
-        let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
         let level = if app.reactive_bg && app.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
         // Over a layer the dim is the canvas's opacity (the theme's `opacity`): the
         // layer shows through instead of black, so only `auto_dim` darkens it.
-        let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim) } else { ((b.np_dim * auto_dim).min(1.0) * readable, 1.0) };
+        let dim = |auto_dim: f32, readable: f32| if b.layer.is_some() { auto_dim.min(1.0) * readable } else { (b.np_dim * auto_dim).min(1.0) * readable };
+        let alpha = if b.layer.is_some() { b.np_dim } else { 1.0 };
+        bg.note_dims(dim_prev(&dim), dim(auto_dim, readable));
         bg.paint(
             &painter,
             rect,
@@ -186,7 +208,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
                 blend,
                 intensity: if b.mode == BgMode::CoverStatic { 0.0 } else { b.intensity },
                 saturation: on_video.and(b.video.saturation).unwrap_or(b.saturation),
-                dim,
+                dim: dim(auto_dim, readable),
+                dim_prev: dim_prev(&dim),
                 scale: b.scale + level.min(0.5) * 0.12,
                 contrast: b.np_contrast,
                 dither: on_video.and(b.video.dither).unwrap_or(b.dither),
@@ -195,7 +218,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             },
         );
     } else if themed && b.mode == BgMode::Solid {
-        painter.rect_filled(rect, 0.0, crate::preset::hex(&look.app.np_solid).unwrap_or(look.solid()));
+        painter.rect_filled(rect, 0.0, crate::preset::colour(&look.app.np_solid).unwrap_or(look.solid()));
     } else if themed {
         painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
     }
@@ -211,17 +234,19 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             child.set_clip_rect(area.intersect(clip));
             // Kept up while hidden too, so it doesn't replay an old song's crossfade when it's back.
-            let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, &track.id, &track.thumbs, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
+            let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, track, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
             if shows > 0.001 {
-                let tint = Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
+                let tint_of = |readable: f32| Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
+                let tint = tint_of(readable);
                 // Over the theme's own background it fades away to show that; alone, into its flat colour.
                 let mask = (side_by_side && b.mode != BgMode::CoverFullbleed).then_some(b.fade);
                 match fading {
                     Some((old, k)) => {
-                        paint_fullbleed(&child, area, &old, tint, mask);
-                        paint_fullbleed(&child, area, &track.thumbs, tint.gamma_multiply(k), mask);
+                        // At its own dimming, as the art fades out behind it.
+                        paint_fullbleed(&child, area, &old, tint_of(readable_prev), mask);
+                        paint_fullbleed(&child, area, track, tint.gamma_multiply(k), mask);
                     }
-                    None => paint_fullbleed(&child, area, &track.thumbs, tint, mask),
+                    None => paint_fullbleed(&child, area, track, tint, mask),
                 }
                 if side_by_side && mask.is_none() {
                     let solid = look.solid();
@@ -301,14 +326,20 @@ fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, f
 
 /// A cover filling `area`. `mask`: it's whole up to the first fraction across and gone by
 /// the second (`mask-image`), for what's under it to show through; `area` is then square.
-fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Color32, mask: Option<[f32; 2]>) {
-    let Some([from, to]) = mask else { return widgets::paint_cover_fill(ui, area, thumbs, tint) };
+/// The song's cover, or the one in its file like [`widgets::paint_song_cover`].
+fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color32, mask: Option<[f32; 2]>) {
+    let Some([from, to]) = mask else { return widgets::paint_song_cover_fill(ui, area, song, tint) };
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
     let px = [360u32, 544, 720, 960, 1200].into_iter().find(|&s| s >= want).unwrap_or(1200);
-    let Some(t) = crate::model::pick_thumb(thumbs, px) else { return };
-    let url = crate::model::sized(&t.url, px);
-    let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), area.size()) else { return };
-    let uv = t.square_uv();
+    let thumb = crate::model::pick_thumb(&song.thumbs, px);
+    let url = thumb.map(|t| crate::model::sized(&t.url, px));
+    let (texture, uv) = if let Some(file) = widgets::file_cover_for(ui, song, url.as_deref(), px) {
+        file
+    } else {
+        let (Some(t), Some(url)) = (thumb, url) else { return };
+        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), area.size()) else { return };
+        (texture, t.square_uv())
+    };
     let mut mesh = egui::Mesh::with_texture(texture.id);
     for (i, (f, a)) in [(0.0f32, 1.0f32), (from, 1.0), (to, 0.0), (1.0, 0.0)].into_iter().enumerate() {
         let color = tint.gamma_multiply(a);
@@ -337,6 +368,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(ui.ctx(), content);
+    // Whether the title under the cover (or video) can show the quality pill beside the name.
+    let title_badge = title_shows_badge(app, wide, video_mode);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
     // In some themes full screen's header leaves until the pointer moves. It comes back at once, and for the keyboard too.
@@ -360,25 +393,58 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
-    // it. A music video keeps its own: it's the only way from its song back to the video.
+    // it, unless this play already chose a side. A music video keeps its own: it's the only
+    // way from its song back to the video, and the switch's choice for this play keeps it
+    // there after Song.
     // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
-        song_video_switch(app, ui, header);
-    }
+    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none();
+    // Looked up only where the switch could show because of it, as before.
+    let song_video_found = look.now_playing.show_video_switch
+        && !app.jam.active()
+        && !track.has_video()
+        && !songs_only
+        && app.video_choice().is_none()
+        && app.playing_as().is_none()
+        && app.song_video().is_some();
+    let switch = look.now_playing.show_video_switch
+        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+    // Keep the switch in place. Only give up its space while the sliding controls cover it.
+    let switch_at = switch.then(|| song_video_switch_at(app, ui, header).0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
-    let lyrics_menu = app.np_tab == NpTab::Lyrics && !no_lyrics;
+    let lyrics_menu = app.np_tab == NpTab::Lyrics && (!no_lyrics || app.lyrics.is_some());
     // With the app's own title bar these go in the notches. While now playing closes the
     // notch is the page's again (the account button): they don't come back to the header
     // meanwhile.
-    if super::titlebar::notch_shown(ui.ctx()) {
+    let extras = if super::titlebar::notch_shown(ui.ctx()) {
         if app.np_open {
-            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode);
+            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode, title_badge, switch_at)
+        } else {
+            Rect::NOTHING
         }
-        return;
+    } else {
+        classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, title_badge, switch_at)
+    };
+    if switch && clears_switch(extras, switch_at) {
+        song_video_switch(app, ui, header);
+    } else if switch && (super::phone::is_touch(ui.ctx()) || super::phone::is_tv()) {
+        // The extras never slide away there: it goes between the close arrow and them, if it fits.
+        let left = header.left() + 44.0;
+        if extras.left() - left >= 140.0 {
+            song_video_switch(app, ui, header.with_min_x(left).with_max_x((extras.left() - 8.0).max(left + 170.0)));
+        }
     }
+}
+
+// Don't open the controls on the way up to Song/Video. Once open, their buttons
+// must stay reachable even where the switch used to be.
+fn extras_hovered(pointer: Option<egui::Pos2>, near: Rect, switch_at: Option<Rect>, open: bool) -> bool {
+    pointer.is_some_and(|p| near.contains(p) && (open || switch_at.is_none_or(|s| !s.intersects(near) || p.x > s.right() + 8.0)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> Rect {
     // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
     let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // macOS: past the traffic lights, which stay over now playing.
@@ -395,30 +461,35 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
-        options_menu(app, ui, &heard, lyrics_menu, false);
+        options_menu(app, ui, heard, lyrics_menu, false);
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
         let id = egui::Id::unique("np-header-extras-state");
-        let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
+        let (full_w, focused, open) = ui.ctx().data(|d| d.get_temp::<(f32, bool, bool)>(id)).unwrap_or((220.0, false, false));
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
-        let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
+        let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open);
         let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
         let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused || touch_or_tv, 0.2);
         if t <= 0.0 {
-            ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
-            return;
+            ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false, false)));
+            return Rect::NOTHING;
         }
         ui.add_space(8.0);
-        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
-        ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
-    });
+        let right = ui.cursor().right();
+        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, title_badge, switch_at);
+        ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused, true)));
+        Rect::from_x_y_ranges(right - full_w * t..=right, header.y_range())
+    }).inner
 }
 
 /// Mobile Now playing body: always-visible header actions (close, Song/Video switch, output
-/// device, ⋯ options), a persistent Song / Up Next / Lyrics (/ Comments) tab strip at the
-/// bottom, and either centered cover + quick rating buttons or a full-height panel.
+/// device, ⋯ options), a persistent Song / Up Next / Lyrics / Related (/ Comments) tab strip
+/// at the bottom, and either centered cover + quick rating buttons or a full-height panel.
+/// The phone's row of tabs (Song, Up next, Lyrics…), at the bottom above the controls.
+pub(super) const PHONE_TAB_H: f32 = 44.0;
+
 fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64) {
     let area = ui.max_rect();
     let header = Rect::from_min_size(area.min, vec2(area.width(), 44.0));
@@ -427,7 +498,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
     let video_mode = video.is_some();
     let no_lyrics = app.no_lyrics() || video_mode;
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
-    let lyrics_menu = app.np_tab == NpTab::Lyrics && !no_lyrics;
+    let lyrics_menu = app.np_tab == NpTab::Lyrics && (!no_lyrics || app.lyrics.is_some());
     if !app.show_comments && app.np_tab == NpTab::Comments {
         app.np_tab = NpTab::Art;
     }
@@ -453,13 +524,22 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
             super::pages::play_on_menu(app, opened, popup, (area.width() - 32.0).min(320.0));
         });
     }
-    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if app.look().now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
+    // As in `body`.
+    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none();
+    let shows_switch = app.look().now_playing.show_video_switch;
+    let song_video_found = shows_switch
+        && !app.jam.active()
+        && !track.has_video()
+        && !songs_only
+        && app.video_choice().is_none()
+        && app.playing_as().is_none()
+        && app.song_video().is_some();
+    if shows_switch && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active()) {
         song_video_switch(app, ui, header);
     }
 
     // Bottom tab strip (always visible, no hover gating)
-    const TAB_H: f32 = 44.0;
+    const TAB_H: f32 = PHONE_TAB_H;
     let tab_bar = Rect::from_min_max(pos2(content.left(), (content.bottom() - TAB_H).max(content.top())), content.max);
     let body_rect = Rect::from_min_max(content.min, pos2(content.right(), (tab_bar.top() - 8.0).max(content.top())));
     {
@@ -469,6 +549,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
             Some((NpTab::Art, crate::tr!("ui-song"), true)),
             Some((NpTab::UpNext, crate::tr!("ui-up-next"), true)),
             Some((NpTab::Lyrics, crate::tr!("settings-lyrics"), !no_lyrics)),
+            Some((NpTab::Related, crate::tr!("player-related"), true)),
             app.show_comments.then_some((NpTab::Comments, crate::tr!("player-comments"), true)),
         ]
         .into_iter()
@@ -476,23 +557,39 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
         .collect();
         let total_gap = 8.0 * (tabs.len().saturating_sub(1)) as f32;
         let tab_w = ((tab_bar.width() - total_gap) / tabs.len() as f32).max(60.0);
-        for (tab, label, enabled) in tabs {
-            let selected = app.np_tab == tab && (tab != NpTab::Lyrics || !no_lyrics);
-            let (r, resp) = tui.allocate_exact_size(vec2(tab_w, 36.0), if enabled { Sense::click() } else { Sense::hover() });
-            let resp = named(resp, label);
-            let s = theme::anim_bool(tui.ctx(), resp.id.with("s"), selected, 0.16);
-            let fill = theme::lerp_color(Color32::from_white_alpha(18), theme::TEXT, s);
-            tui.painter().rect_filled(r, 18.0, fill);
-            let fg = if !enabled {
-                theme::with_alpha(theme::TEXT, 0.35)
-            } else {
-                theme::lerp_color(theme::TEXT, Color32::from_gray(15), s)
-            };
-            let g = widgets::galley(&tui, label, theme::semibold(13.0), fg, tab_w - 12.0);
-            tui.painter().galley(r.center() - g.size() / 2.0, g, fg);
-            if enabled && resp.clicked() {
-                app.np_tab = tab;
+        // Equal widths where every name fits; else each takes what its name needs, and the
+        // strip scrolls sideways.
+        let needs = |ui: &Ui, label: &str| widgets::galley(ui, label, theme::semibold(13.0), theme::TEXT, f32::INFINITY).size().x + 12.0;
+        let fits = tab_w * tabs.len() as f32 + total_gap <= tab_bar.width() + 0.5 && tabs.iter().all(|(_, label, _)| needs(&tui, label) <= tab_w);
+        let strip = |tui: &mut Ui| {
+            for (tab, label, enabled) in tabs {
+                let tab_w = if fits { tab_w } else { (needs(tui, label) + 12.0).max(60.0) };
+                let selected = app.np_tab == tab && (tab != NpTab::Lyrics || !no_lyrics);
+                let (r, resp) = tui.allocate_exact_size(vec2(tab_w, 36.0), if enabled { Sense::click() } else { Sense::hover() });
+                let resp = named(resp, label);
+                let s = theme::anim_bool(tui.ctx(), resp.id.with("s"), selected, 0.16);
+                let fill = theme::lerp_color(Color32::from_white_alpha(18), theme::TEXT, s);
+                tui.painter().rect_filled(r, 18.0, fill);
+                let fg = if !enabled {
+                    theme::with_alpha(theme::TEXT, 0.35)
+                } else {
+                    theme::lerp_color(theme::TEXT, Color32::from_gray(15), s)
+                };
+                let g = widgets::galley(tui, label, theme::semibold(13.0), fg, tab_w - 12.0);
+                tui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+                if enabled && resp.clicked() {
+                    app.np_tab = tab;
+                }
             }
+        };
+        if fits {
+            strip(&mut tui);
+        } else {
+            egui::ScrollArea::horizontal()
+                .id_salt("phone-np-tabs")
+                .auto_shrink(false)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(&mut tui, strip);
         }
     }
 
@@ -515,9 +612,12 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
         let art = Rect::from_center_size(pos2(body_rect.center().x, top_y + side / 2.0), Vec2::splat(side));
         let cs = &app.look().cover;
         let radius = cs.radius_pct.map_or(cs.radius, |p| p * side).clamp(4.0, side / 2.0);
-        widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur.max(24.0), cs.shadow.clamp(0.35, 1.0));
+        // An empty tile is see-through: a shadow would show inside it.
+        if !crate::covers::hidden() {
+            widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur.max(24.0), cs.shadow.clamp(0.35, 1.0));
+        }
         let px = (side * ui.ctx().pixels_per_point()) as u32;
-        widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
+        super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, radius, px));
         let cover_resp = named(ui.interact(art, ui.scope_id().with(("phone-np-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
         if cover_resp.clicked() {
             app.actions.push(Action::TogglePlay);
@@ -526,7 +626,13 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
         let text_w = (body_rect.width() - 8.0).max(80.0);
         let left_x = body_rect.left() + 4.0;
         let title_y = art.bottom() + 18.0;
-        widgets::title_at(ui, pos2(left_x, title_y), &track.title, track.explicit, theme::bold(21.0), Color32::WHITE, text_w);
+        // The quality pill beside the name (Settings › Appearance), where the name keeps some room.
+        let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
+        let pw = if text_w > pw + 80.0 { pw } else { 0.0 };
+        let title = widgets::title_at(ui, pos2(left_x, title_y), &track.title, track.explicit, theme::bold(21.0), Color32::WHITE, text_w - pw);
+        if pw > 0.0 {
+            quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+        }
         widgets::linked_text(ui, pos2(left_x, title_y + 28.0), &track.artist_line(), &track.artists, theme::regular(15.0), theme::text_dim(), text_w, &mut app.actions);
 
         // Quick Like / Dislike row directly reachable on Now playing
@@ -553,10 +659,11 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
         return;
     }
 
-    // Panel mode (Up Next / Lyrics / Comments): compact track strip on top + full-height panel.
+    // Panel mode (Up Next / Lyrics / Related / Comments): compact track strip on top + full-height panel.
     let strip = Rect::from_min_size(body_rect.min, vec2(body_rect.width(), 54.0));
     let thumb = Rect::from_min_size(strip.min + vec2(0.0, 5.0), Vec2::splat(44.0));
-    widgets::paint_cover(ui, thumb, &track.thumbs, theme::thumb_radius().max(6.0), 1.0);
+    let px = (thumb.width() * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, thumb, t, theme::thumb_radius().max(6.0), px));
     let tx = thumb.right() + 12.0;
     let tw = (strip.right() - tx - 48.0).max(40.0);
     widgets::title_at(ui, pos2(tx, strip.top() + 8.0), &track.title, track.explicit, theme::semibold(15.0), Color32::WHITE, tw);
@@ -581,6 +688,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
     rui.set_clip_rect(panel_r.intersect(ui.clip_rect()));
     match active_tab {
         NpTab::Lyrics => lyrics_panel(app, &mut rui, panel_r, now, true),
+        NpTab::Related => super::related::panel(app, &mut rui, now),
         NpTab::Comments => super::comments::panel(app, &mut rui),
         _ => super::shell::queue_list(app, &mut rui, "np"),
     }
@@ -589,12 +697,13 @@ fn phone_body(app: &mut App, ui: &mut Ui, track: &crate::model::Track, now: f64)
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
 /// ⋯ menu in the window buttons', and Lyrics, Up next and full screen sliding out beside
 /// it when the pointer comes near.
-fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool) {
+#[allow(clippy::too_many_arguments)]
+fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> Rect {
     use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
     // Now playing's first pass only measures it and draws nothing: the notch would show
     // room for buttons that aren't there.
     if ui.is_sizing_pass() {
-        return;
+        return Rect::NOTHING;
     }
     if let Some(mut n) = notch_ui(ui, Side::Start, NOTCH_BUTTON.x)
         && notch_button(&mut n, icon::CHEVRON_DOWN, 16.0, crate::tr!("ui-close-now-playing"), false).clicked()
@@ -605,7 +714,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // they were last frame.
     let state_id = egui::Id::unique("np-notch-extras");
     let (full_w, focused, near, menu_open, shown) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect, bool, f32)>(state_id)).unwrap_or((220.0, false, Rect::NOTHING, false, 0.0));
-    let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
+    let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, shown > 0.0);
     let want = hovered || focused || menu_open;
     // The notch makes room first and they fade in once it has; going, they fade out
     // first and then it closes up. Nothing shows half cut off by its edge.
@@ -614,7 +723,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // The ⋯ button, a gap, and as much room as the notch has made for them.
     const GAP: f32 = 6.0;
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
-    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return };
+    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return Rect::NOTHING };
     let slot = n.max_rect();
     // Its actions (like, download, share…) are for what's heard: a song version standing
     // in for the music video.
@@ -623,18 +732,20 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
-        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode)
+        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode, title_badge, switch_at)
     } else {
         (full_w, false)
     };
     ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open, shown)));
+    slot
 }
 
 /// Lyrics, Up next (and Comments) and full screen, sliding out `t` of their `full_w`
 /// to the left of the ⋯ menu, `alpha` seen: `compact` in the window buttons' notch.
+/// The quality pill is left out where it would touch the Song/Video switch at `switch_at`.
 /// Their full width now, and whether one has keyboard focus.
 #[allow(clippy::too_many_arguments)]
-fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool) -> (f32, bool) {
+fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> (f32, bool) {
     let h = if compact { super::titlebar::NOTCH_BUTTON.y } else { ui.max_rect().height() };
     let (slot, _) = ui.allocate_exact_size(vec2(full_w * t, h), Sense::hover());
     let mut eui = ui.new_child(
@@ -668,9 +779,13 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if com.as_ref().is_some_and(|c| c.clicked()) {
         app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
     }
+    let rel = chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related);
+    if rel.clicked() {
+        app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
+    }
     let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
     if up.clicked() {
-        app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
+        app.toggle_queue();
     }
     // A song without lyrics: the chip is off and does nothing, but the choice stays
     // Lyrics so the next song that has them shows them.
@@ -684,8 +799,125 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
-    focused |= up.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    // Sing, left of Lyrics: songs with lyrics or not.
+    focused |= super::sing::chip(app, ui, compact);
+    // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
+    // Left out where the window is too narrow for it beside the Song/Video switch (Song
+    // info's Audio row still says it). The layout is where everything ends up slid out,
+    // so this doesn't change as they slide.
+    let heard = app.playing_track().cloned();
+    let space = if compact { 2.0 } else { 6.0 };
+    // Beside the song's name instead (Settings › Appearance), not here as well, unless the
+    // title can't show it (the corner layout, the info card, a hidden title).
+    if (!app.quality_badge || !title_badge)
+        && let Some(t) = heard
+        && let Some(info) = app.stream_info_for(&t.id)
+        && let Some(label) = info.short()
+        && clears_switch(Rect::from_x_y_ranges((ui.cursor().right() - space - quality_pill_size(ui, &label, compact).x)..=ui.cursor().right() - space, ui.max_rect().y_range()), switch_at)
+    {
+        ui.add_space(space);
+        let details = [info.full(), Some(info.origin_label())].into_iter().flatten().collect::<Vec<_>>().join("\n");
+        let pill = quality_pill(ui, &label, compact).on_hover_text(format!("{details}\n{}", crate::tr!("ui-audio-more")));
+        if pill.clicked() {
+            app.actions.push(Action::SongInfo(t));
+        }
+        focused |= pill.has_focus();
+    }
     (ui.min_rect().width(), focused)
+}
+
+/// Whether a header control keeps a little clear of the Song/Video switch at `switch_at`.
+fn clears_switch(control: Rect, switch_at: Option<Rect>) -> bool {
+    switch_at.is_none_or(|s| !control.intersects(s.expand(8.0)))
+}
+
+fn quality_pill_font(compact: bool) -> (egui::FontId, f32) {
+    if compact { (theme::regular(11.5), super::titlebar::NOTCH_BUTTON.y) } else { (theme::regular(12.5), 34.0) }
+}
+
+/// How big the quality pill with `label` is.
+fn quality_pill_size(ui: &Ui, label: &str, compact: bool) -> Vec2 {
+    let (font, h) = quality_pill_font(compact);
+    let w = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER).size().x;
+    vec2(w + if compact { 18.0 } else { 22.0 }, h)
+}
+
+/// The playing audio's codec and bitrate, as a quiet pill beside Now playing's tabs: dim
+/// text, a faint outline, the tabs' height.
+fn quality_pill(ui: &mut Ui, label: &str, compact: bool) -> egui::Response {
+    let (font, _) = quality_pill_font(compact);
+    let (rect, resp) = ui.allocate_exact_size(quality_pill_size(ui, label, compact), Sense::click());
+    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    paint_pill(ui, rect, &resp, label, font, !compact);
+    resp
+}
+
+/// The pill's painting, shared by everywhere it shows: drawn for Now playing's dark
+/// backdrop (`dark`), or the glass of the notch, the player bar and the mini player.
+fn paint_pill(ui: &mut Ui, rect: Rect, resp: &egui::Response, label: &str, font: egui::FontId, dark: bool) {
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let hov = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let radius = rect.height() / 2.0;
+    let (fill, line, fg) = if dark {
+        (Color32::from_white_alpha(((0.02 + 0.07 * hov) * 255.0) as u8), Color32::from_white_alpha(40), theme::lerp_color(theme::TEXT.gamma_multiply(0.62), theme::TEXT, hov))
+    } else {
+        (theme::glass(0.04 + 0.08 * hov), theme::glass(0.16), theme::lerp_color(theme::text_dim(), theme::text(), hov))
+    };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    widgets::focus_ring(ui, resp, rect, radius);
+    ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
+}
+
+/// Whether Now playing's title block is drawn, and can show the quality pill beside the song's
+/// name. Not with the corner layout (wide), the theme's info card, or a theme that hides the
+/// title. A video has its own title, which only `shows_title` governs.
+fn title_shows_badge(app: &App, wide: bool, video: bool) -> bool {
+    let look = app.look();
+    let np = &look.now_playing;
+    if !np.shows_title(app.fullscreen) {
+        return false;
+    }
+    if video {
+        return true;
+    }
+    let cs = &look.cover;
+    let corner = wide && (cs.layout_in(app.fullscreen) == crate::preset::Layout::Corner || (app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout)));
+    !np.shows_info_card(app.fullscreen) && !corner
+}
+
+/// Settings › Appearance › Quality beside the song name: the pill moves from Now playing's
+/// header to the song's name. The playing song's stream info, when the setting is on and
+/// something of it is known.
+fn badge_info(on: bool, info: Option<crate::quality::StreamInfo>) -> Option<crate::quality::StreamInfo> {
+    if !on { return None; }
+    info.filter(|i| i.short().is_some())
+}
+
+/// How wide the pill beside a song's name is, when there is one. Its caller keeps this
+/// much room after the name.
+pub(super) fn quality_badge_width(app: &App, ui: &Ui, track: &crate::model::Track) -> Option<f32> {
+    badge_info(app.quality_badge, app.stream_info_for(&track.id)).and_then(|i| i.short()).map(|l| quality_pill_size(ui, &l, true).x)
+}
+
+/// The pill beside a song's name, its top left at `at`: the compact size, drawn for Now
+/// playing's dark backdrop (`dark`) or the glass of the player bar and the mini player.
+/// A click opens the playing song's Song info, as the header's does: the listed track can be
+/// a different upload.
+pub(super) fn quality_badge_at(app: &mut App, ui: &mut Ui, at: egui::Pos2, track: &crate::model::Track, dark: bool) {
+    let Some(info) = badge_info(app.quality_badge, app.stream_info_for(&track.id)) else { return };
+    let Some(label) = info.short() else { return };
+    let rect = Rect::from_min_size(at, quality_pill_size(ui, &label, true));
+    let resp = named(ui.interact(rect, ui.scope_id().with("quality-badge"), Sense::click()), &label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    paint_pill(ui, rect, &resp, &label, quality_pill_font(true).0, dark);
+    let details = [info.full(), Some(info.origin_label())].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    let resp = resp.on_hover_text(format!("{details}\n{}", crate::tr!("ui-audio-more")));
+    if resp.clicked()
+        && let Some(t) = app.playing_track().cloned()
+    {
+        app.actions.push(Action::SongInfo(t));
+    }
 }
 
 /// Where now playing's side panel is in sliding in or out.
@@ -741,7 +973,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             }
             let want = match app.np_tab {
                 NpTab::Art => false,
-                NpTab::UpNext | NpTab::Comments => true,
+                NpTab::UpNext | NpTab::Related | NpTab::Comments => true,
                 NpTab::Lyrics => {
                     let loaded_lyrics = if no_lyrics {
                         Some(false)
@@ -828,8 +1060,11 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
-    // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
-    let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
+    // reCover: the backdrop cover sits on the left, so the lyrics take the right side. With
+    // covers hidden there's nothing there, and they take the middle.
+    let bleeds = look.background.fullbleed(app.fullscreen);
+    let bare = bleeds && crate::covers::hidden();
+    let beside_cover = wide && layout == Layout::LyricsOnly && bleeds && !bare;
     let centered = portrait || (lyrics_only && !beside_cover);
     let stacked_portrait = portrait && !lyrics_only;
     // Artwork alone: centered.
@@ -877,11 +1112,15 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             // Hidden behind the lyrics: have it loaded for when they're turned off.
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
         }
-        let full_panel = look.now_playing.fullscreen_panel_frac.filter(|_| app.fullscreen && !portrait);
+        let full_panel = look.now_playing.fullscreen_panel_frac.filter(|_| app.fullscreen && !portrait && !bare);
         if let Some(f) = full_panel {
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
-        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
+        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else if bare && wide && np.shows_info_card(app.fullscreen) {
+            // In the middle they'd run into the theme's card: they keep below (or above) it.
+            let card = info_card_room(np, content);
+            if np.info_card_top { content.with_min_y(card.bottom() + 16.0) } else { content.with_max_y(card.top() - 16.0) }
+        } else { content }
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
@@ -921,7 +1160,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     };
     // The theme's card for the song, in a corner of the cover's place (the cover then has no
     // title under it). It stays with the backdrop's cover too, so it's the one card through the transition.
-    let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || !lyrics_only { 1.0 } else { art_vis };
+    let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || (bare && wide) || !lyrics_only { 1.0 } else { art_vis };
     if np.shows_info_card(app.fullscreen) && card_vis > 0.001 {
         let mut card = ui.new_child(egui::UiBuilder::new().max_rect(card_at));
         card.multiply_opacity(card_vis);
@@ -941,7 +1180,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     });
     // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
     // the new one fades in and rises into place from a third of the way.
-    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Comments, "np-tab-comments")] {
+    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")] {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
             ui.ctx().request_repaint();
@@ -966,6 +1205,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         rui.multiply_opacity(panel_vis * vis);
         match tab {
             NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered),
+            NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),
             _ => super::shell::queue_list(app, &mut rui, "np"),
         }
@@ -973,28 +1213,28 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
 }
 
 /// While a fullbleed cover crossfades to the next: the one it's leaving, and how far along.
-fn fullbleed_fade(ui: &Ui, id: &str, thumbs: &[crate::model::Thumb], now: f64, delay: f64, secs: f64) -> Option<(Vec<crate::model::Thumb>, f32)> {
+fn fullbleed_fade(ui: &Ui, song: &crate::model::Track, now: f64, delay: f64, secs: f64) -> Option<(Arc<crate::model::Track>, f32)> {
     #[derive(Clone)]
     struct Fade {
-        id: String,
-        thumbs: Vec<crate::model::Thumb>,
-        old: Vec<crate::model::Thumb>,
+        song: Arc<crate::model::Track>,
+        old: Option<Arc<crate::model::Track>>,
         at: f64,
     }
     let key = egui::Id::unique("fullbleed-fade");
-    let mut f = ui.ctx().data(|d| d.get_temp::<Fade>(key)).unwrap_or(Fade { id: id.to_owned(), thumbs: thumbs.to_vec(), old: Vec::new(), at: f64::MIN });
-    if f.id != id {
-        f = Fade { id: id.to_owned(), thumbs: thumbs.to_vec(), old: f.thumbs, at: now };
+    let mut f = ui.ctx().data(|d| d.get_temp::<Fade>(key)).unwrap_or_else(|| Fade { song: Arc::new(song.clone()), old: None, at: f64::MIN });
+    if f.song.id != song.id {
+        f = Fade { song: Arc::new(song.clone()), old: Some(f.song), at: now };
         ui.ctx().data_mut(|d| d.insert_temp(key, f.clone()));
     } else if f.at == f64::MIN {
         ui.ctx().data_mut(|d| d.insert_temp(key, f.clone()));
     }
     let k = theme::ease_in_out(((now - f.at - delay) / secs.max(0.05)) as f32);
-    if k >= 1.0 || f.old.is_empty() {
+    let old = f.old.filter(|old| !old.thumbs.is_empty())?;
+    if k >= 1.0 {
         return None;
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    Some((f.old, k))
+    Some((old, k))
 }
 
 /// A seek bar along the bottom of full screen, with the times on it.
@@ -1132,13 +1372,18 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     let side = r.height();
     let art = Rect::from_min_size(r.min, Vec2::splat(side));
     let radius = look.cover.radius_pct.map_or(look.cover.radius, |p| p * side);
-    if look.cover.shadow > 0.0 {
+    // An empty tile is see-through: a shadow would show inside it.
+    if look.cover.shadow > 0.0 && !crate::covers::hidden() {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
-    widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
+    let px = (side * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, radius, px));
     let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
+    }
+    if cover.hovered() {
+        app.volume_wheel.pointed(art, None);
     }
     let x = art.right() + 20.0;
     let w = (r.right() - x).max(40.0);
@@ -1184,7 +1429,8 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     }
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
-    widgets::paint_cover(ui, art, &track.thumbs, 8.0, 1.0);
+    let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, 8.0, px));
     let w = (r.right() - art.right() - 24.0).max(20.0);
     if let Some([y, a]) = np.title_shadow {
         text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
@@ -1239,7 +1485,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     let over = on_art && ui.rect_contains_pointer(hit);
     let on_controls = pointer.is_some_and(|p| row.contains(p) || seek_hit.expand(8.0).contains(p) || bar.expand(8.0).contains(p) || p.distance(mute_at) < disc(17.0 * s) / 2.0 + 4.0);
     let dragging = ctx.is_being_dragged(vol_id) || app.seek_drag.is_some();
-    let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO || !i.events.is_empty());
+    // A held button counts, and a wheel turned for the volume, as for the pointer.
+    let moved = super::pointer_hide::stirred(&ctx) || ui.input(|i| !i.events.is_empty());
     let since = match ctx.data(|d| d.get_temp::<f64>(cover_still_id())) {
         Some(t) if !moved => t,
         _ => {
@@ -1248,12 +1495,19 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         }
     };
     let busy = on_controls || dragging || egui::Popup::is_any_open(&ctx) || !app.playing();
-    let quiet = !busy && now - since > 2.5;
+    if on_controls || dragging {
+        // In full screen too, where the pointer otherwise goes once it's still.
+        super::pointer_hide::keep(&ctx);
+    }
+    let quiet = !busy && now - since > super::pointer_hide::STILL_SECS;
     // Eased in and out, the dimming and the controls together.
     let shown = theme::anim_bool_soft(&ctx, "np-cover-player", (over || dragging) && !quiet, 0.4);
     if over && !quiet {
-        // To see the pointer has been still long enough.
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        // To see the pointer has been still long enough. Busy (paused, say), it never counts
+        // as still: nothing to wait for, and a paused song would wake the window 4 times a second.
+        if !busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
     } else if over {
         ctx.set_cursor_icon(egui::CursorIcon::None);
     }
@@ -1264,7 +1518,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         if round {
             ui.painter().circle_filled(c, r, theme::shade(0.22 * shown));
         } else {
-            super::shell::cover_vgradient(ui.painter(), art, cr, radius, theme::shade(0.0), theme::shade(0.42 * shown));
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), 0.0, 0.42 * shown);
         }
     }
     // Always, how far into the song it is: a hairline along the cover's bottom that rises into
@@ -1359,9 +1613,9 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         super::mini::toggle_mute(app, ui);
     }
     if vresp.hovered() || mute.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0));
+            app.audio.set_volume((app.audio.volume() + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
 }
@@ -1433,7 +1687,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let top_only = cs.top_only || fs.top_only;
     let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
-    if shadow_a > 0.0 {
+    // An empty tile is see-through: a shadow would show inside it.
+    let shadowed = !crate::covers::hidden();
+    if shadowed && shadow_a > 0.0 {
         // Corner radii stop at 255: a bigger disc's rounded-rectangle shadow shows as a square.
         // A theme with an offset has said where it goes; with none, the usual drop.
         if round && art.width() / 2.0 > 255.0 {
@@ -1444,7 +1700,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur, shadow_a.min(1.0));
         }
     }
-    for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten() {
+    for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten().filter(|_| shadowed) {
         widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, y)), radius.min(255.0), blur, a);
     }
     if cs.opacity < 1.0 {
@@ -1465,7 +1721,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
-        widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
+        super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_disc(ui, art.center(), side / 2.0, t, angle, tint, px));
         if cs.shape == Shape::Record && cs.record_details {
             // Vinyl: faint grooves and a spindle hole.
             let p = ui.painter();
@@ -1476,11 +1732,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
         }
     } else {
-        if top_only {
-            widgets::paint_cover_corners(ui, art, &track.thumbs, cr, px);
-        } else {
-            widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
-        }
+        super::cover_fade::show(ui, "np", track, |ui, t| if top_only { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) });
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
         let drawn = (side * ui.ctx().pixels_per_point()) as u32;
@@ -1491,7 +1743,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             ui.painter().rect_filled(art, cr, theme::shade(1.0 - brightness));
         }
         if let Some([from, to]) = cs.overlay_gradient {
-            super::shell::cover_vgradient(ui.painter(), art, cr, radius, theme::shade(from), theme::shade(to));
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), from, to);
         }
     }
     if cs.opacity < 1.0 {
@@ -1526,6 +1778,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
     }
     if cover.clicked() && on_art { app.actions.push(Action::TogglePlay); }
+    // The wheel over the cover sets the volume. Full screen's controls on it keep the pointer.
+    if cover.hovered() && on_art {
+        app.volume_wheel.pointed(hit, round.then(|| (art.center(), art.width() / 2.0)));
+    }
     if player {
         cover_player(app, ui, track, art, hit, (cr, radius), round, on_art, now);
     }
@@ -1591,6 +1847,12 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         } else {
             (theme::weighted(np.fullscreen_title_weight.filter(|_| app.fullscreen).unwrap_or(np.title_weight), title_px), theme::weighted(np.artist_weight, artist_px))
         };
+        // The quality pill beside the name comes out of the block's width first
+        // (Settings › Appearance), so a long title leaves room for it — but only where
+        // the title keeps some of its own.
+        let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
+        let pw = if w > pw + 80.0 { pw } else { 0.0 };
+        let w = w - pw;
         // A card around the block, joined to the cover.
         if let Some(card) = title_card {
             let box_h = title_px * 1.4 + artist_px * 1.5 + (pad * 2.0).max(22.0);
@@ -1628,10 +1890,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         if let Some([down, a]) = np.title_shadow {
             text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
         }
-        if np.title_edge_fade > 0.0 {
-            widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade);
+        let title = if np.title_edge_fade > 0.0 {
+            widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade)
         } else {
-            widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w);
+            widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w)
+        };
+        if pw > 0.0 {
+            quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
         }
         // Each artist opens their own page (features included).
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
@@ -1664,14 +1929,20 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
 }
 
-/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
-fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
+/// Where the Song/Video switch goes: its own row, the header it's centered in.
+fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
     let look = app.look().now_playing.switch;
     // In the bottom corner, in some themes, rather than in the middle of the header.
     let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
     let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
-    let rect = Rect::from_center_size(header.center(), vec2(170.0, header.height()));
+    (Rect::from_center_size(header.center(), vec2(170.0, header.height())), header)
+}
+
+/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
+fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
+    let look = app.look().now_playing.switch;
+    let (rect, header) = song_video_switch_at(app, ui, header);
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     row.spacing_mut().item_spacing.x = 6.0;
     if look.back.is_some() || look.stroke > 0.0 {
@@ -1711,17 +1982,18 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
         (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
     };
     if (song && picked) || (video && !picked) {
-        let on_song = app.current().is_some_and(|t| !t.has_video());
-        app.actions.push(if on_song { Action::SongVideo(!picked) } else { Action::ToggleVideo });
+        // The switch is this play's choice: the "Show music videos" setting stays as it is.
+        app.actions.push(Action::SongVideo(!picked));
     }
 }
 
 /// The video as the whole view, with Up next or Comments beside it when that's open.
 fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let frame = video_frame(app, ui.ctx(), track);
-    // Up next or Comments: beside the video, or under it when there's no room.
+    // Up next, Related or Comments: beside the video, or under it when there's no room.
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
-    let side = app.np_tab == NpTab::UpNext || comments;
+    let related = app.np_tab == NpTab::Related;
+    let side = app.np_tab == NpTab::UpNext || related || comments;
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
@@ -1782,7 +2054,14 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         };
         let tx = x_of(&track.title, theme::bold(title_px), ui);
         let ax = x_of(&line, theme::regular(artist_px), ui);
-        widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
+        // The quality pill beside the name takes the title's last room (Settings ›
+        // Appearance), where the title keeps some of its own.
+        let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
+        let pw = if fit.x > pw + 80.0 { pw } else { 0.0 };
+        let title = widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x - pw);
+        if pw > 0.0 {
+            quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+        }
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
     }
     if look.now_playing.video_pill {
@@ -1794,6 +2073,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         q.set_clip_rect(r.intersect(ui.clip_rect()));
         if comments {
             super::comments::panel(app, &mut q);
+        } else if related {
+            let now = q.ctx().input(|i| i.time);
+            super::related::panel(app, &mut q, now);
         } else {
             super::shell::queue_list(app, &mut q, "np");
         }
@@ -1849,8 +2131,8 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
         if let Some(p) = seek.hover_pos() {
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
             let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
-            let tip = Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0));
-            ui.painter().rect_filled(tip, 6.0, theme::shade(0.75));
+            let tip = widgets::keep_in_window(ui, Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0)));
+            ui.painter().rect_filled(tip, theme::menu_radius() as f32, theme::shade(0.75));
             ui.painter().galley(tip.min + vec2(6.0, 3.0), g, Color32::WHITE);
         }
     }
@@ -1906,7 +2188,8 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let bar_h = 104.0;
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let on_controls = pointer.is_some_and(|p| p.y >= rect.bottom() - bar_h || p.y <= rect.top() + 88.0);
-    let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO || !i.events.is_empty());
+    // A held button counts, and a wheel turned for the volume, as for the pointer.
+    let moved = super::pointer_hide::stirred(&ctx) || ui.input(|i| !i.events.is_empty());
     let since = ctx.data(|d| d.get_temp::<f64>(still_since_id()));
     let since = match since {
         Some(t) if !moved => t,
@@ -1916,13 +2199,16 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
         }
     };
     let busy = on_controls || app.seek_drag.is_some() || egui::Popup::is_any_open(&ctx) || !app.playing();
-    let quiet = !busy && now - since > 2.5;
+    let quiet = !busy && now - since > super::pointer_hide::STILL_SECS;
     let shown = theme::anim_bool(&ctx, "video-full-controls", !quiet, 0.25);
-    if !quiet {
-        // To see the pointer has been still long enough.
+    if !quiet && !busy {
+        // To see the pointer has been still long enough. Busy (paused, say), it never counts
+        // as still, so there's nothing to wait for.
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    } else if pointer.is_some() {
-        ctx.set_cursor_icon(egui::CursorIcon::None);
+    }
+    // Full screen hides the pointer once it's still, but not on the controls kept up for it.
+    if on_controls {
+        super::pointer_hide::keep(&ctx);
     }
     if shown <= 0.02 {
         return;
@@ -1991,7 +2277,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     }
     right.add_space(6.0);
     // What it plays at: a video may not come as sharp as asked.
-    let playing_at = app.video.as_ref().and_then(|(_, p)| p.as_ref()).map(crate::video::Player::height).filter(|&h| h > 0);
+    let playing_at = app.video.as_ref().and_then(|(_, p, _)| p.as_ref()).map(crate::video::Player::height).filter(|&h| h > 0);
     quality_button(app, &mut right, playing_at);
 }
 
@@ -2010,7 +2296,7 @@ fn quality_button(app: &mut App, ui: &mut Ui, playing_at: Option<u32>) {
     let resp = named(resp, crate::tr!("settings-video-quality")).on_hover_text(crate::tr!("settings-video-quality")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
-    ui.painter().rect_filled(rect, 16.0, theme::glass(0.10 + 0.08 * h));
+    ui.painter().rect_filled(rect, theme::corner(16.0), theme::glass(0.10 + 0.08 * h));
     widgets::icon_at(ui, pos2(rect.left() + 17.0, rect.center().y), icon::SETTINGS, 15.0, Color32::WHITE);
     ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
     widgets::focus_ring(ui, &resp, rect, 16.0);
@@ -2035,10 +2321,20 @@ fn quality_rows(app: &mut App, ui: &mut Ui) {
 /// whole 16:9 of it, sharp once YouTube's biggest one has loaded.
 pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Track, radius: f32) {
     ui.painter().rect_filled(picture, radius, Color32::BLACK);
+    if crate::covers::hidden() {
+        widgets::icon_at(ui, picture.center(), icon::MUSIC, picture.height() * 0.3, theme::with_alpha(Color32::WHITE, 0.4));
+        return;
+    }
     if let Some(t) = track.thumbs.iter().max_by_key(|t| t.width) {
         let ratio = t.width as f32 / t.height.max(1) as f32;
         // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
         let uv = if (1.2..1.6).contains(&ratio) { Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
+        // Offline, a downloaded one's cover from its file: the 16:9 of that.
+        if let Some((texture, _)) = widgets::file_cover_for(ui, track, Some(&t.url), (picture.height() * ui.ctx().pixels_per_point()) as u32) {
+            let wide = crate::model::Thumb::wide_uv_for(texture.size.x.round() as u32, texture.size.y.round() as u32);
+            egui::Image::from_texture(texture).uv(wide).corner_radius(radius).paint_at(ui, picture);
+            return;
+        }
         widgets::paint_remote(ui, &t.url, picture, radius, uv, Color32::WHITE);
         if let Some(big) = crate::model::ytimg_max(&t.url) {
             widgets::paint_when_ready(ui, &big, picture, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
@@ -2051,7 +2347,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
     // As the lyrics panel has it: what's audible, on the listener's timing.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
     let pill = |size: Vec2| {
         let r = Rect::from_center_size(pos2(picture.center().x, picture.bottom() - 34.0), size + vec2(24.0, 12.0));
@@ -2061,8 +2357,14 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
         ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
         r.center() - size / 2.0
     };
-    if let Some(line) = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.start + l.dur) {
-        let g = widgets::galley(ui, &line.text, theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
+    if let Some((i, line)) = lyrics.lines.iter().enumerate().find(|(_, l)| !l.instrumental && l.start <= t && t < l.start + l.dur) {
+        let text = if app.show_roman && app.roman_only {
+            let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
+            roman_for(line, extras, i).map(karaoke::Roman::text).unwrap_or(&line.text)
+        } else {
+            &line.text
+        };
+        let g = widgets::galley(ui, text, theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
         ui.painter().galley(pill(g.size()), g, Color32::WHITE);
         return;
     }
@@ -2159,7 +2461,7 @@ impl CoverClip {
 /// The animated cover's latest frame, and how far it has faded in. Keeps the clip in step
 /// with the song.
 fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, px: u32, now: f64) -> Option<(egui::TextureHandle, f32)> {
-    if !app.animated_covers {
+    if !app.animated_covers || crate::covers::hidden() {
         app.drop_cover_clip(now);
         return None;
     }
@@ -2231,9 +2533,10 @@ pub(super) fn set_video_quality(app: &mut App, height: u32) {
         return;
     }
     app.video_quality = height;
-    if let Some((id, player)) = &mut app.video {
+    if let Some((id, player, wanted)) = &mut app.video {
         *player = None;
-        app.backend.request(crate::backend::Req::VideoStream { video_id: id.clone(), max_height: height });
+        *wanted = Default::default();
+        app.backend.request(crate::backend::Req::VideoStream { video_id: id.clone(), max_height: height, wanted: std::sync::Arc::downgrade(wanted) });
     }
 }
 
@@ -2244,12 +2547,13 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
     if app.window_hidden || (app.mini.busy() && !super::mini::video_active()) {
         return None;
     }
-    if app.video.as_ref().is_none_or(|(id, _)| *id != track.id) {
-        app.video = Some((track.id.clone(), None));
+    if app.video.as_ref().is_none_or(|(id, ..)| *id != track.id) {
+        let wanted = std::sync::Arc::default();
         app.video_frame = None;
         app.video_content = None;
         app.glow = None;
-        app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality });
+        app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
+        app.video = Some((track.id.clone(), None, wanted));
     }
     // On its way at another quality: the last picture stays up meanwhile.
     let Some(player) = app.video.as_ref()?.1.as_ref() else { return app.video_frame.clone() };
@@ -2318,10 +2622,17 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
         return;
     };
     let hide_break_only = app.lyric_prefs.style(app.look()).hide_instrumental_only;
-    if let Some(lyrics) = app.lyric_prefs.choose(&id, &set).and_then(|p| set.get(p)).filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental)) {
+    let mut open_search = false;
+    let chosen = app
+        .lyric_prefs
+        .choose(&id, &set)
+        .and_then(|p| set.get(p))
+        .or_else(|| app.lyrics_custom.then(|| set.sources.first()).flatten())
+        .filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental));
+    if let Some(lyrics) = chosen {
         let panel = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 4.0));
         if lyrics.sync == Sync::None {
-            plain_lyrics(app, ui, panel, lyrics);
+            plain_lyrics(app, ui, panel, &id, lyrics);
         } else {
             synced(app, ui, panel, &id, lyrics, now, centered);
         }
@@ -2329,14 +2640,41 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
         ui.add_space(rect.height() * 0.4);
         ui.vertical_centered(|ui| {
             ui.label(egui::RichText::new(crate::tr!("player-no-lyrics")).font(theme::semibold(20.0)).color(theme::text_dim()));
+            ui.add_space(14.0);
+            if widgets::pill(ui, crate::tr!("player-search-lyrics"), Some(icon::SEARCH), false).clicked() {
+                open_search = true;
+            }
         });
     }
     app.lyrics = Some((id, set));
+    if open_search {
+        app.open_manual_lyrics_dialog();
+    }
+}
+
+fn matching_extras<'a>(
+    extras: Option<&'a (String, String, String, crate::translate::Extras)>,
+    id: &str,
+    lyrics: &Lyrics,
+    target: &str,
+) -> Option<&'a crate::translate::Extras> {
+    extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == target).map(|(_, _, _, e)| e)
+}
+
+fn roman_for<'a>(line: &'a crate::lyrics::Line, extras: Option<&'a crate::translate::Extras>, i: usize) -> Option<karaoke::Roman<'a>> {
+    if line.instrumental {
+        return None;
+    }
+    let usable = |r: &&str| !r.trim().is_empty() && !r.trim().eq_ignore_ascii_case(line.text.trim());
+    if let Some(r) = line.romanization.as_deref().filter(usable) {
+        return Some(if line.timed_roman.is_empty() { karaoke::Roman::Text(r) } else { karaoke::Roman::Timed(&line.timed_roman, r) });
+    }
+    extras?.roman.get(i)?.as_deref().filter(usable).map(karaoke::Roman::Text)
 }
 
 /// Romanization and translation for each line, the way the extension picks them: what
 /// the lyrics ship (Apple-style TTML) first, then Unison/Google.
-fn decorations<'a>(
+pub(super) fn decorations<'a>(
     show_roman: bool,
     show_trans: bool,
     target: &'a str,
@@ -2344,22 +2682,13 @@ fn decorations<'a>(
     id: &str,
     lyrics: &'a Lyrics,
 ) -> (Vec<Option<karaoke::Roman<'a>>>, Vec<Option<&'a str>>) {
-    let extras = extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == target).map(|(_, _, _, e)| e);
+    let extras = matching_extras(extras, id, lyrics, target);
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let roman = lyrics
         .lines
         .iter()
         .enumerate()
-        .map(|(i, l)| {
-            if !show_roman || l.instrumental {
-                return None;
-            }
-            if let Some(r) = l.romanization.as_deref().filter(|r| !same(r, &l.text)) {
-                return Some(if l.timed_roman.is_empty() { karaoke::Roman::Text(r) } else { karaoke::Roman::Timed(&l.timed_roman, r) });
-            }
-            let r = extras?.roman.get(i)?.as_deref()?;
-            (!same(r, &l.text)).then_some(karaoke::Roman::Text(r))
-        })
+        .map(|(i, l)| if show_roman { roman_for(l, extras, i) } else { None })
         .collect();
     let trans = lyrics
         .lines
@@ -2376,16 +2705,29 @@ fn decorations<'a>(
     (roman, trans)
 }
 
+/// Feeds the romanization into a lyrics view's key, so the view is laid out again when
+/// it arrives or is switched off.
+pub(super) fn hash_roman(roman: &[Option<karaoke::Roman<'_>>], h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    for r in roman {
+        match r {
+            Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(h),
+            None => 0u8.hash(h),
+        }
+    }
+}
+
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool) {
     let style = app.lyric_prefs.style(app.look());
     let accent = app.accent_color();
     let centered = narrow;
     let playing = app.playing();
     // Audible position: the device plays what the player hands it a buffer later.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
-    let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let translate = app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref());
+    let (roman, trans) = decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2394,27 +2736,26 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
-                for r in &roman {
-            match r {
-                Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(&mut h),
-                None => 0u8.hash(&mut h),
-            }
-        }
+        // An installed theme replaced by a newer version keeps its id, not its place.
+        std::ptr::from_ref(app.lyric_prefs.style(app.look())).hash(&mut h);
+        app.roman_only.hash(&mut h);
+        hash_roman(&roman, &mut h);
         trans.hash(&mut h);
         h.finish()
     };
-    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, ..Default::default() };
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
-    let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false };
+    let frame = karaoke::Frame { lyrics, key, roman, trans, roman_only: app.roman_only, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false, copy_menu: true };
     // The view lives in `app`; the frame borrows `app` for decorations, so swap it out.
     let mut view = std::mem::take(&mut app.lyric_view);
-    let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0 } } else { view.show(ui, frame) };
+    let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0, copied: None } } else { view.show(ui, frame) };
     app.lyric_view = view;
+    copied_toast(app, out.copied);
     if let Some(s) = out.seek {
         // The line's time on the player's clock: `t` above, the other way round.
-        let at = s + app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word) + app.audio.status.latency().as_secs_f64();
+        let at = s + app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
     if out.animating && !app.window_hidden {
@@ -2478,26 +2819,36 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     }
 }
 
-fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
+fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics) {
+    let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let mut copied = None;
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
         ui.label(egui::RichText::new(crate::tr!("player-lyrics-unsynced")).font(theme::regular(13.0)).color(theme::text_faint()));
         ui.add_space(14.0);
         let style = app.lyric_prefs.style(app.look());
         let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
-        for l in &lyrics.lines {
-            let font = theme::lyric_font_for(&style.font, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
+        for (i, l) in lyrics.lines.iter().enumerate() {
+            let weight = app.lyric_prefs.weight.unwrap_or(style.weight);
+            let roman = if app.show_roman && app.roman_only { roman_for(l, extras, i) } else { None };
+            let (text, font) = match roman.map(karaoke::Roman::text) {
+                Some(t) => (t, theme::lyric_font_for(&style.font, weight, size, t)),
+                None => (l.text.as_str(), theme::lyric_line_font_for(&style.font, weight, size, &l.text)),
+            };
             let color = theme::with_alpha(Color32::WHITE, 0.85);
-            if crate::bidi::has_rtl(&l.text) {
+            let resp = if crate::bidi::has_rtl(text) {
                 // Wrapped in reading order, each row in display order; RTL lines start on the right.
                 let width = ui.available_width();
-                let g = super::widgets::galley_wrapped(ui, &l.text, font, color, width, usize::MAX);
-                let (r, _) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::hover());
-                let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
+                let g = super::widgets::galley_wrapped(ui, text, font, color, width, usize::MAX);
+                // Right-click only: no Tab stop, as there's nothing for a key to do.
+                let (r, resp) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::CLICK);
+                let x = if crate::bidi::rtl_base(text) { r.right() - g.size().x } else { r.left() };
                 ui.painter().galley(pos2(x, r.top()), g, color);
+                resp
             } else {
-                ui.label(egui::RichText::new(&l.text).font(font).color(color));
-            }
+                ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).sense(Sense::CLICK))
+            };
+            copied = karaoke::copy_menu(&resp, lyrics, i).or(copied);
             ui.add_space(size * 0.25);
         }
         if let Some(c) = &lyrics.unison {
@@ -2506,6 +2857,15 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
         }
         ui.add_space(80.0);
     });
+    copied_toast(app, copied);
+}
+
+fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
+    match copied {
+        Some(karaoke::Copied::Line) => app.toast(crate::tr!("player-lyric-line-copied")),
+        Some(karaoke::Copied::Lyrics) => app.toast(crate::tr!("player-lyrics-copied")),
+        None => {}
+    }
 }
 
 /// Unison's credit under its unsynced lyrics, as the synced view has it: "Lyrics from
@@ -2524,7 +2884,7 @@ fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
 }
 
 /// Sync-type colours from the extension's dock (syllable, word, line, unsynced).
-fn sync_color(k: SyncKind) -> Color32 {
+pub(super) fn sync_color(k: SyncKind) -> Color32 {
     match k {
         SyncKind::Syllable => Color32::from_rgb(196, 160, 255),
         SyncKind::Word => Color32::from_rgb(130, 200, 255),
@@ -2533,7 +2893,7 @@ fn sync_color(k: SyncKind) -> Color32 {
     }
 }
 
-fn sync_label(k: SyncKind) -> &'static str {
+pub(super) fn sync_label(k: SyncKind) -> &'static str {
     match k {
         SyncKind::Syllable => crate::tr!("player-sync-syllable"),
         SyncKind::Word => crate::tr!("player-sync-word"),
@@ -2554,7 +2914,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
     if compact {
         super::titlebar::notch_highlight(ui, rect, h, resp.is_pointer_button_down_on() || open);
-        widgets::focus_ring(ui, &resp, rect, 7.0);
+        widgets::focus_ring(ui, &resp, rect, super::titlebar::button_radius());
     } else {
         ui.painter().circle_filled(rect.center(), 17.0, theme::glass(0.09 + 0.07 * h));
     }
@@ -2562,9 +2922,8 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     for dx in [-gap, 0.0, gap] {
         ui.painter().circle_filled(rect.center() + vec2(dx, 0.0), dot, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
     }
-    let phone = super::phone::is_phone(ui.ctx());
     let mut popup = widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    if phone {
+    if super::phone::is_phone(ui.ctx()) {
         let screen = ui.ctx().content_rect();
         let anchor = Rect::from_min_max(pos2(screen.left(), rect.top()), pos2(screen.right(), rect.bottom() + 6.0));
         popup = popup
@@ -2572,52 +2931,58 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             .align(egui::RectAlign::BOTTOM)
             .align_alternatives(&[]);
     }
-    popup.show(|ui| {
-        let draw_menu = |app: &mut App, ui: &mut Ui| {
-            // Kept short: the song's first actions as icons, the lyrics sources behind one row.
-            widgets::menu_body(ui, 256.0);
-            let liked = app.heard_liked();
-            let asked = app.actions.len();
-            widgets::song_action_icons(ui, track, liked, &mut app.actions);
-            if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
-                && let Some(rating) = app.heard_like_action(!liked)
-            {
-                app.actions[asked + index] = rating;
-            }
+    popup.show(|ui| phone_scroll(ui, rect, |ui| {
+        // Kept short: the song's first actions as icons, the lyrics sources behind one row.
+        widgets::menu_body(ui, 256.0);
+        heard_action_icons(app, ui, track);
+        menu_divider(ui);
+        if lyrics {
+            lyric_options(app, ui);
             menu_divider(ui);
-            if lyrics {
-                lyric_options(app, ui);
-                menu_divider(ui);
-            }
-            if app.shown_video().is_some() {
-                quality_rows(app, ui);
-                menu_divider(ui);
-            }
-            // Not in a jam: pausing would pause everyone in it.
-            if !app.jam.active() {
-                sleep_row(app, ui);
-                menu_divider(ui);
-            }
-            widgets::song_actions_rest(ui, track, &mut app.actions);
-        };
-        if phone {
-            let screen = ui.ctx().content_rect();
-            let ins = super::phone::insets(ui.ctx());
-            let max_h = (screen.bottom() - rect.bottom() - ins.bottom - 120.0).max(220.0);
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
-                .auto_shrink([true, true])
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                .show(ui, |ui| draw_menu(app, ui));
-        } else {
-            draw_menu(app, ui);
         }
-    });
+        if app.shown_video().is_some() {
+            quality_rows(app, ui);
+            menu_divider(ui);
+        }
+        // Not in a jam: pausing would pause everyone in it.
+        if !app.jam.active() {
+            sleep_row(app, ui);
+            menu_divider(ui);
+        }
+        widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
+    }));
     open
 }
 
+/// A phone's menu opened from the button `at` scrolls in the room under it; elsewhere
+/// `contents` as they are.
+fn phone_scroll(ui: &mut Ui, at: Rect, contents: impl FnOnce(&mut Ui)) {
+    if !super::phone::is_phone(ui.ctx()) {
+        return contents(ui);
+    }
+    let max_h = (ui.ctx().content_rect().bottom() - at.bottom() - super::phone::insets(ui.ctx()).bottom - 120.0).max(220.0);
+    egui::ScrollArea::vertical()
+        .max_height(max_h)
+        .auto_shrink([true, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+        .show(ui, contents);
+}
+
+/// The song's first actions as icons, for what's heard: its like goes to the song version
+/// standing in for a music video too, as the player's heart does.
+pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::model::Track) {
+    let liked = app.heard_liked();
+    let asked = app.actions.len();
+    widgets::song_action_icons(ui, track, liked, &mut app.actions);
+    if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
+        && let Some(rating) = app.heard_like_action(!liked)
+    {
+        app.actions[asked + index] = rating;
+    }
+}
+
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.
-fn sleep_row(app: &mut App, ui: &mut Ui) {
+pub(super) fn sleep_row(app: &mut App, ui: &mut Ui) {
     let minutes = |m: u64| crate::tr!("player-sleep-minutes", minutes = m);
     let left = match app.sleep {
         None => crate::tr!("player-sleep-off").to_owned(),
@@ -2625,7 +2990,7 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
         Some(Sleep::At(at)) => minutes(at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)),
     };
     let mut pick = None;
-    submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, true, |ui| {
+    submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, None, true, |ui| {
         widgets::menu_body(ui, 200.0);
         if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), app.sleep.is_none()) {
             pick = Some(None);
@@ -2645,78 +3010,115 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
 }
 
 fn lyric_options(app: &mut App, ui: &mut Ui) {
-    let Some((id, set)) = app.lyrics.as_ref() else { return };
-    let id = id.clone();
-    let available = app.lyric_prefs.available(set);
-    let Some(shown) = app.lyric_prefs.choose(&id, set) else { return };
-    let n = available.len();
-    let mut pick = None;
-    // One row, the source shown on it; the others open beside the menu.
-    let label = if n > 1 { crate::tr!("player-lyrics-source") } else { crate::tr!("player-only-lyrics-source") };
-    submenu_row(ui, label, shown.name(), Some(sync_color(shown.sync())), n > 1, |ui| {
-        widgets::menu_body(ui, 300.0);
-        for p in &available {
-            if source_row(ui, p.name(), p.sync(), *p == shown) {
-                pick = Some(*p);
-                ui.close();
+    if let Some((id, set)) = app.lyrics.as_ref() {
+        let id = id.clone();
+        let available = app.lyric_prefs.available(set);
+        let shown = app
+            .lyric_prefs
+            .choose(&id, set)
+            .or_else(|| app.lyrics_custom.then(|| set.sources.first().map(|l| l.provider)).flatten());
+        if let Some(shown) = shown {
+            let n = available.len();
+            let mut pick = None;
+            // One row, the source shown on it; the others open beside the menu.
+            // With only one, the row says so in its tip, so the label stays short.
+            let tip = (n <= 1).then(|| crate::tr!("player-only-lyrics-source"));
+            submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
+                widgets::menu_body(ui, 300.0);
+                for p in &available {
+                    if source_row(ui, p.name(), p.sync(), *p == shown) {
+                        pick = Some(*p);
+                        ui.close();
+                    }
+                }
+            });
+            let lang = set.get(shown).and_then(|l| l.language.as_deref());
+            let name = crate::i18n::lyrics_name(app.lyric_prefs.target_for(lang));
+            let tip = crate::tr!("player-translation-language", language = name.as_ref());
+            switch_row(ui, &tip, &mut app.show_trans);
+            switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
+            // This song's timing for the shown source: ‹ +0.0s ›
+            let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
+            let row_h = if touch_or_tv { 44.0 } else { ROW };
+            let off = app.lyric_prefs.song_offset(&id, shown);
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+            ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
+            let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            sub.spacing_mut().item_spacing.x = 2.0;
+            if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked() {
+                app.lyric_prefs.set_song_offset(&id, shown, off + 0.1);
+            }
+            let label = format!("{off:+.1}s").replace("+0.0", "0.0");
+            if mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked() {
+                app.lyric_prefs.set_song_offset(&id, shown, 0.0);
+            }
+            if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked() {
+                app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
+            }
+            if let Some(p) = pick.filter(|p| *p != shown) {
+                app.lyric_prefs.pick(&id, set, p);
+                crate::downloads::lyrics_picked(&id);
+                log::info!("lyrics: showing {} ({}/{}) by choice", p.key(), available.iter().position(|x| *x == p).map_or(0, |i| i + 1), n);
+                app.lyric_view.reset();
             }
         }
-    });
-    let name = crate::i18n::lyrics_name(&app.lyric_prefs.target);
-    let tip = crate::tr!("player-translation-language", language = name.as_ref());
-    switch_row(ui, &tip, &mut app.show_trans);
-    switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
-    // This song's timing for the shown source: ‹ +0.0s ›
-    let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
-    let row_h = if touch_or_tv { 44.0 } else { ROW };
-    let off = app.lyric_prefs.song_offset(&id, shown);
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
-    let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-    sub.spacing_mut().item_spacing.x = 2.0;
-    if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked() {
-        app.lyric_prefs.set_song_offset(&id, shown, off + 0.1);
     }
-    let label = format!("{off:+.1}s").replace("+0.0", "0.0");
-    if mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked() {
-        app.lyric_prefs.set_song_offset(&id, shown, 0.0);
+    if widgets::menu_action(ui, Some(icon::SEARCH), crate::tr!("player-search-lyrics")) {
+        app.open_manual_lyrics_dialog();
     }
-    if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked() {
-        app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
-    }
-    if let Some(p) = pick.filter(|p| *p != shown) {
-        app.lyric_prefs.pick(&id, set, p);
-        crate::downloads::lyrics_picked(&id);
-        log::info!("lyrics: showing {} ({}/{}) by choice", p.key(), available.iter().position(|x| *x == p).map_or(0, |i| i + 1), n);
+    if app.lyrics_custom && widgets::menu_action(ui, None, crate::tr!("player-reset-lyrics"))
+        && let Some(track) = app.playing_track().cloned()
+    {
+        app.lyrics = None;
+        app.lyrics_custom = false;
+        app.lyrics_extras = None;
+        app.extras_asked = None;
+        app.lyrics_extras_gen += 1;
         app.lyric_view.reset();
+        // Its answer is the song's lyrics: not asked for again meanwhile.
+        app.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+        let edit = app.lyric_edits.begin(&track.id);
+        app.backend.request(crate::backend::Req::ClearCustomLyrics { track, edit });
     }
 }
 
 /// A row naming something and what it's at (`value`, after `dot` when there is one); when
 /// `opens`, an arrow, and `contents` beside the menu on hover or click (or expanded inline
-/// on phones so submenus never clip off-screen).
-fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, opens: bool, contents: impl FnOnce(&mut Ui)) {
+/// on phones so submenus never clip off-screen). The value keeps up to half the row and the
+/// label what's left, each cut short (full text on hover) to fit.
+fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let touch_or_tv = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
     let row_h = if touch_or_tv { 44.0 } else { ROW };
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
+    let resp = if opens { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let inline_id = resp.id.with("phone-sub");
-    let open = if touch_or_tv {
-        opens && ui.ctx().data(|d| d.get_temp::<bool>(inline_id).unwrap_or(false))
-    } else {
-        egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id))
-    };
+    let open = opens && if touch_or_tv { ui.ctx().data(|d| d.get_temp::<bool>(inline_id)).unwrap_or(false) } else { widgets::submenu_open(ui, &resp) };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), opens && (resp.hovered() || open), 0.12);
     if h > 0.0 {
-        ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
+        ui.painter().rect_filled(row, theme::menu_row_radius(), theme::glass(0.08 * h));
     }
     if opens {
-        widgets::focus_ring(ui, &resp, row, theme::menu_item_radius());
+        widgets::focus_ring(ui, &resp, row, theme::menu_row_radius());
     }
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let arrow = if opens { 22.0 } else { 0.0 };
-    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.48);
+    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
+    let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
+    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
+    match tip {
+        // Over the label only, so the value keeps its own tip; laid out like the app's text,
+        // so right-to-left languages read in order.
+        Some(t) => {
+            ui.painter().galley(label_pos, label_g, theme::text());
+            let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
+            ui.interact(area, resp.id.with("tip"), Sense::hover()).on_hover_ui(|ui| {
+                ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
+            });
+        }
+        None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
+    }
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
     }
@@ -2734,7 +3136,7 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
                 });
             }
         } else {
-            egui::containers::menu::SubMenu::new().show(ui, &resp, contents);
+            widgets::show_submenu(ui, &resp, contents);
         }
     }
 }
@@ -2789,10 +3191,12 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
     let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
-    ui.painter().circle_filled(knob, 7.0, Color32::WHITE);
+    // On a pale accent a white knob would vanish into its track (as in Settings' toggles).
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    ui.painter().circle_filled(knob, 7.0, if pale && t >= 0.5 { Color32::from_gray(24) } else { Color32::WHITE });
 }
 
-/// A small icon button (24 × 24 on desktop, 34 × 34 on phones).
+/// A small icon button (24 × 24 on desktop, 36 × 36 on touch and TV).
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
     let touch = super::phone::is_touch(ui.ctx()) || super::phone::is_tv();
     let side = if touch { 36.0 } else { 22.0 };
@@ -2802,15 +3206,15 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
     if h > 0.0 {
-        ui.painter().rect_filled(rect, 7.0, theme::glass(0.12 * h));
+        ui.painter().rect_filled(rect, theme::corner(7.0), theme::glass(0.12 * h));
     }
-    widgets::focus_ring(ui, &resp, rect, 7.0);
+    widgets::focus_ring(ui, &resp, rect, theme::corner(7.0));
     let a = if enabled { 0.6 + 0.35 * h } else { 0.25 };
     widgets::icon_at(ui, rect.center(), glyph, 14.0, theme::with_alpha(Color32::WHITE, a));
     resp
 }
 
-/// A small text toggle or label (24 px tall on desktop, 34 px on phones), highlighted when `on`.
+/// A small text toggle or label (24 px tall on desktop, 36 px on touch and TV), highlighted when `on`.
 fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     let font = theme::semibold(12.0);
     let g = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE));
@@ -2818,12 +3222,12 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     let h = if touch { 36.0 } else { 24.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 12.0, h), Sense::click());
     let resp = named(resp, tip).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
-    widgets::focus_ring(ui, &resp, rect, 7.0);
+    widgets::focus_ring(ui, &resp, rect, theme::corner(7.0));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let gold = Color32::from_rgb(255, 214, 120);
     let fill = if on { theme::with_alpha(Color32::from_rgb(255, 196, 64), 0.16 + 0.06 * h) } else { theme::glass(0.12 * h) };
     if fill.a() > 0 {
-        ui.painter().rect_filled(rect, 7.0, fill);
+        ui.painter().rect_filled(rect, theme::corner(7.0), fill);
     }
     let color = if on { gold } else { theme::with_alpha(Color32::WHITE, 0.6 + 0.35 * h) };
     ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, color);
@@ -2832,6 +3236,82 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hovering_the_switch_does_not_open_the_controls_but_open_tabs_stay_reachable() {
+        use egui::{Rect, pos2, vec2};
+        let switch = Rect::from_min_size(pos2(390.0, 6.0), vec2(170.0, 44.0));
+        let near = Rect::from_min_max(pos2(360.0, 0.0), pos2(850.0, 70.0));
+        let hovered = |x, y, open| super::extras_hovered(Some(pos2(x, y)), near, Some(switch), open);
+        assert!(!hovered(500.0, 60.0, false));
+        assert!(!hovered(500.0, 15.0, false));
+        assert!(hovered(810.0, 15.0, false));
+        assert!(hovered(500.0, 15.0, true));
+        assert!(!hovered(500.0, 100.0, true));
+        assert!(super::extras_hovered(Some(switch.center()), near, None, false));
+        assert!(super::extras_hovered(Some(switch.center()), near, Some(switch.translate(vec2(0.0, 400.0))), false));
+    }
+
+    #[test]
+    fn quality_pill_keeps_clear_of_the_song_video_switch() {
+        use egui::{Rect, pos2, vec2};
+        // A 64 px header `w` wide: the switch (170 px) in its middle, the tabs taking the
+        // right 300 px, and a 110 px pill left of them.
+        let at = |w: f32| {
+            let header = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 64.0));
+            let switch = Rect::from_center_size(header.center(), vec2(170.0, 64.0));
+            let right = w - 300.0;
+            (Rect::from_min_max(pos2(right - 110.0, 15.0), pos2(right, 49.0)), switch)
+        };
+        let (pill, switch) = at(700.0);
+        assert!(!super::clears_switch(pill, Some(switch)), "narrow: hidden");
+        let (pill, switch) = at(1400.0);
+        assert!(super::clears_switch(pill, Some(switch)), "room: shown");
+        // No switch: always room.
+        let (pill, _) = at(700.0);
+        assert!(super::clears_switch(pill, None));
+    }
+
+    /// A lossless file's pill says more ("FLAC · 24-bit · 96 kHz") and is that much
+    /// wider: where the shorter one still had room, it's left out.
+    #[test]
+    fn a_wider_quality_pill_is_hidden_sooner() {
+        use crate::quality::{Codec, Origin, StreamInfo};
+        use egui::{Rect, pos2, vec2};
+        let lossy = StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream);
+        let mut lossless = StreamInfo::new(Codec::Flac, None, None, Origin::Source { name: "My server".into() });
+        (lossless.bit_depth, lossless.sample_rate) = (Some(24), Some(96_000));
+        let (short, long) = (lossy.short().unwrap(), lossless.short().unwrap());
+        assert_eq!((short.as_str(), long.as_str()), ("Opus · 130 kbps", "FLAC · 24-bit · 96 kHz"));
+        let ctx = egui::Context::default();
+        let mut widths = (0.0, 0.0);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for compact in [false, true] {
+                widths = (super::quality_pill_size(ui, &short, compact).x, super::quality_pill_size(ui, &long, compact).x);
+                assert!(widths.1 > widths.0 + 20.0, "{widths:?}");
+            }
+        });
+        output.textures_delta.clear();
+        // The header of the test above, at a width where the shorter pill just fits.
+        let (w, tabs) = (1000.0_f32, 300.0);
+        let switch = Rect::from_center_size(pos2(w / 2.0, 32.0), vec2(170.0, 64.0));
+        let pill = |width: f32| Rect::from_min_max(pos2(w - tabs - width, 15.0), pos2(w - tabs, 49.0));
+        let room = w - tabs - switch.right() - 8.0;
+        assert!(super::clears_switch(pill(room - 1.0), Some(switch)), "it fits: shown");
+        assert!(!super::clears_switch(pill(room - 1.0 + (widths.1 - widths.0)), Some(switch)), "the wider one doesn't: hidden");
+    }
+
+    /// The pill beside a song's name needs the setting on and something to say.
+    #[test]
+    fn badge_info_needs_the_setting_and_something_to_say() {
+        use crate::quality::{Codec, Origin, StreamInfo};
+        let opus = StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream);
+        let quiet = StreamInfo::new(Codec::Unknown, None, None, Origin::Stream);
+        assert_eq!(super::badge_info(false, Some(opus.clone())), None, "the setting is off");
+        assert_eq!(super::badge_info(true, None), None, "nothing playing");
+        assert_eq!(super::badge_info(true, Some(quiet)), None, "nothing known about it");
+        assert!(super::badge_info(true, Some(opus)).is_some());
+    }
+
     use super::{is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
 

@@ -23,6 +23,8 @@ import android.widget.FrameLayout;
  */
 public class MainActivity extends NativeActivity {
     static MainActivity current;
+    /** Kept once the screen is gone. */
+    static android.content.Context app;
     String launchUri;
     KeyboardView keyboard;
     FrameLayout overlay;
@@ -39,6 +41,7 @@ public class MainActivity extends NativeActivity {
         ResumePlayer.hide(this);
         PlayerWidget.update(this);
         current = this;
+        app = getApplicationContext();
         launchUri = uriOf(getIntent());
         // Opened again from Recents (or recreated): the link it first came with is old.
         if (savedInstanceState != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) launchUri = null;
@@ -56,6 +59,10 @@ public class MainActivity extends NativeActivity {
                 setPictureInPictureParams(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).setAutoEnterEnabled(true).build());
             }
         }
+
+        // NativeActivity sets its own mode over the manifest's, without "hidden at the start".
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         // Drawn edge to edge; the app keeps its controls out of the bars (insets below).
         if (Build.VERSION.SDK_INT >= 30) {
@@ -237,12 +244,14 @@ public class MainActivity extends NativeActivity {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (show) {
             keyboard.reset();
+            keyboard.setFocusable(true);
             keyboard.setFocusableInTouchMode(true);
             keyboard.requestFocus();
             imm.showSoftInput(keyboard, 0);
         } else {
             imm.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
             keyboard.clearFocus();
+            keyboard.setFocusable(false);
         }
     }
 

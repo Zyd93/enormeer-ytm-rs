@@ -62,7 +62,7 @@
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="stateHidden|adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale">
             <meta-data android:name="android.app.lib_name" android:value="ytm_rs" />
             <intent-filter>
@@ -70,17 +70,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- YouTube Music and YouTube links open in the app (Open with, or by default). -->
+            <!-- YouTube Music links open in the app (Open with, or by default). Ordinary YouTube
+                 links (youtube.com, youtu.be, Shorts) don't: they're the YouTube app's. Sharing
+                 one to Enormeer, below, still plays it here. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="music.youtube.com" />
-                <data android:host="youtube.com" />
-                <data android:host="www.youtube.com" />
-                <data android:host="m.youtube.com" />
-                <data android:host="youtu.be" />
+                <data android:scheme="https" android:host="music.youtube.com" />
             </intent-filter>
             <!-- Share to Enormeer: a link from the YouTube or YouTube Music app, a browser… -->
             <intent-filter>
@@ -89,12 +86,20 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-            <!-- Jam links: ytm-rs://jam/CODE and the https share link. -->
+            <!-- Jam and theme links: aeri://jam/CODE, aeri://theme/ID (and the older ytm-rs://),
+                 and the https share links of a jam. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aeri" />
                 <data android:scheme="ytm-rs" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="aerimusic.app" android:pathPrefix="/jam" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -109,6 +114,15 @@
             android:exported="false"
             android:theme="@style/LoginTheme"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale" />
+
+        <!-- Opens the app again after a restart it asked for: a process and task of its own. -->
+        <activity
+            android:name=".RestartActivity"
+            android:exported="false"
+            android:process=":restart"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".PlaybackService"

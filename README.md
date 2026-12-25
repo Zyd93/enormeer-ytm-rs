@@ -50,7 +50,7 @@
   - **Recognize Song:** Identify music playing around you through your microphone from the top bar, app shortcut, notification action, or Quick Settings tile.
   - **Spotify Transfer:** Import Spotify playlists straight into your YouTube Music library.
 - **30 Built-In Themes & Animated Backdrops:** Switch between light mode, dark mode, Material-inspired palettes, glowing lyric themes, and real-time Kawarp album-art shaders.
-- **System Integration:** Lock-screen & Bluetooth/watch media controls, home-screen player widget, launcher shortcuts, Android Share sheet & YouTube link opening, and automatic headphone/car disconnect resume.
+- **System Integration:** Lock-screen & Bluetooth/watch media controls, home-screen player widget, launcher shortcuts, Android Share sheet & YouTube Music link opening, and automatic headphone/car disconnect resume.
 
 ---
 

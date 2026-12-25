@@ -19,8 +19,9 @@ public class KeyboardView extends View {
 
     public KeyboardView(Context context) {
         super(context);
-        setFocusable(true);
-        setFocusableInTouchMode(true);
+        // Focusable only while a text field wants it (MainActivity.showKeyboard): Android
+        // opens the keyboard by itself for a text view that has focus as the app starts.
+        setFocusable(false);
     }
 
     void reset() {

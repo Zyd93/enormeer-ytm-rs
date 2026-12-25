@@ -219,8 +219,20 @@ public final class Bridge {
         final Activity a = MainActivity.current;
         if (a == null) return;
         UI.post(() -> {
+            Uri uri = Uri.parse(url);
+            // Links this app opens itself (see the manifest) would come straight back here:
+            // those go to the browser.
+            if ("music.youtube.com".equalsIgnoreCase(uri.getHost()) || "aerimusic.app".equalsIgnoreCase(uri.getHost())) {
+                try {
+                    a.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+                        .setData(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                } catch (ActivityNotFoundException ignored) {
+                    // No browser that says it is one: as any other link.
+                }
+            }
             try {
-                a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                a.startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (ActivityNotFoundException ignored) {
             }
         });
@@ -305,6 +317,12 @@ public final class Bridge {
             if (a != null) a.finishAndRemoveTask();
             UI.postDelayed(Bridge::endProcess, 5000);
         });
+    }
+
+    /** Opens the app again once this process has ended, for a setting that needs a restart. */
+    public static void relaunch(Object passed) {
+        Context c = MainActivity.app;
+        if (c != null) RestartActivity.start(c);
     }
 
     /**

@@ -112,7 +112,12 @@ fn android_main(app: AndroidApp) {
 
     crate::stream::init_dev_hooks();
     crate::proxy::init(&files);
-    // A jam link the app was opened with.
+    // The user's own audio sources, what a run that ended badly left of a download from
+    // one of them, and the installed themes: as in `desktop_main`.
+    std::thread::spawn(|| drop(crate::sources::load(&data_dir())));
+    std::thread::spawn(|| crate::backend::sweep_own_parts(&data_dir()));
+    crate::preset::load_installed(&crate::preset::themes_dir(&files));
+    // A link the app was opened with.
     if let Some(uri) = take_launch_uri() {
         open_uri(uri);
     }
@@ -249,7 +254,7 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeNewScreen(_: JNIEn
     wake_now();
 }
 
-/// The link the activity was opened with (a jam link), taken so it's handled once.
+/// The link the activity was opened with, taken so it's handled once.
 pub fn take_launch_uri() -> Option<String> {
     call_string("takeLaunchUri")
 }
@@ -329,6 +334,11 @@ pub fn share_text(text: &str) {
 /// Puts the app in the background, as Home would: the music goes on.
 pub fn move_to_back() {
     call_void("moveToBack", &[]);
+}
+
+/// Opens the app again once this process has ended (it's about to).
+pub fn relaunch() {
+    call_void("relaunch", &[]);
 }
 
 /// Ends the app: the playback service, its notification, and the activity.
@@ -562,8 +572,9 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeAnswer(mut env: JN
     wake();
 }
 
-/// A link the app was opened with or sent (onNewIntent, Share to the app): a jam goes to
-/// the jam, anything else (a YouTube or YouTube Music link, an app shortcut) to `take_links`.
+/// A link the app was opened with or sent (onNewIntent, Share to the app): a song's, a
+/// page's, a jam's or a theme's goes where a launch link does on the desktop (`deeplink`),
+/// anything else (an app shortcut, text with no link in it) to `take_links`.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeOpenUri(mut env: JNIEnv, _: JClass, uri: JString) {
     if let Ok(uri) = env.get_string(&uri).map(String::from) {
@@ -575,13 +586,13 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeOpenUri(mut env: J
 static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn open_uri(uri: String) {
-    match crate::deeplink::parse(&uri) {
-        Some(code) => crate::deeplink::push(code),
+    match crate::link::parse(&uri) {
+        Some(link) => crate::deeplink::push(link),
         None => LINKS.lock().unwrap().push(uri),
     }
 }
 
-/// Links and app shortcuts since the last call, for the UI to open.
+/// App shortcuts, and shared text with no link in it, since the last call.
 pub fn take_links() -> Vec<String> {
     std::mem::take(&mut *LINKS.lock().unwrap())
 }

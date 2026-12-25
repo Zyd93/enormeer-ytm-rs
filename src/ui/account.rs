@@ -1,4 +1,4 @@
-//! The Google and Spotify sign-in windows, signing in with pasted cookies, and uploading songs to the account.
+//! The Google and Spotify sign-in windows, and uploading songs to the account.
 
 use std::sync::atomic::Ordering;
 
@@ -11,7 +11,7 @@ impl App {
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let files = crate::filepick::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files();
+            let files = super::picking(|| crate::filepick::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files());
             if let Some(files) = files {
                 *slot.lock().unwrap() = Some(files);
                 ctx.request_repaint();
@@ -25,7 +25,7 @@ impl App {
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let file = crate::filepick::FileDialog::new().set_title(crate::tr!("dialog-change-picture")).add_filter("Images", &["jpg", "jpeg", "png", "webp"]).pick_file();
+            let file = super::picking(|| crate::filepick::FileDialog::new().set_title(crate::tr!("dialog-change-picture")).add_filter("Images", &["jpg", "jpeg", "png", "webp"]).pick_file());
             if let Some(file) = file {
                 *slot.lock().unwrap() = Some((playlist, std::fs::read(file).map_err(Into::into).and_then(|b| crate::art::playlist_cover(&b))));
                 ctx.request_repaint();
@@ -86,18 +86,24 @@ impl App {
 /// File types YouTube Music accepts for upload.
 const UPLOAD_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wma"];
 
-/// The open "Sign in with cookies" box under its Settings row: how to get the header, a
-/// field to paste it in, and buttons for the browser and signing in. Returns `true` when
-/// the user submits a non-empty value. On a touch screen the field is touch sized; on
-/// Android a Paste button reads the clipboard (egui has no paste menu there), and the
-/// field stays in view above the soft keyboard.
-pub(super) fn cookie_paste_box(ui: &mut egui::Ui, text: &mut String, instructions: &str, hint: &str, url: &str, busy: bool) -> bool {
-    use crate::theme;
+/// Expandable "Sign in with cookies" input shared by Google account settings and
+/// Spotify transfer settings. Returns `true` when the user submits a non-empty value.
+/// On a touch screen the field is touch sized; on Android a Paste button reads the
+/// clipboard (egui has no paste menu there), and the field stays in view above the soft
+/// keyboard.
+pub(super) fn cookie_paste_box(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    instructions: &str,
+    hint: &str,
+    url: &str,
+    busy: bool,
+) -> bool {
     use egui::{RichText, Sense, vec2};
 
     let touch = super::phone::is_touch(ui.ctx());
     let h = if touch { 44.0 } else { 38.0 };
-    super::widgets::note(ui, instructions, theme::regular(12.5), theme::text_dim());
+    super::widgets::note(ui, instructions, crate::theme::regular(12.5), crate::theme::text_dim());
     ui.add_space(8.0);
     // The field fills the row; on Android a Paste button sits at its right, as Join does
     // beside the Listen together code.
@@ -112,15 +118,15 @@ pub(super) fn cookie_paste_box(ui: &mut egui::Ui, text: &mut String, instruction
             ui.add_space(8.0);
         }
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-        ui.painter().rect_filled(rect, if touch { 12.0 } else { 10.0 }, theme::glass(0.08));
+        ui.painter().rect_filled(rect, crate::theme::corner(if touch { 12.0 } else { 10.0 }), crate::theme::glass(0.08));
         let inner = rect.shrink2(vec2(if touch { 14.0 } else { 12.0 }, 4.0));
         ui.put(
             inner,
             egui::TextEdit::singleline(text)
-                .id(egui::Id::unique("settings-cookie-input"))
+                .id(egui::Id::unique(("settings-cookie-input", url)))
                 .password(true)
-                .hint_text(RichText::new(hint).color(theme::text_faint()))
-                .font(theme::regular(if touch { 14.5 } else { 13.5 }))
+                .hint_text(RichText::new(hint).color(crate::theme::text_faint()))
+                .font(crate::theme::regular(if touch { 14.5 } else { 13.5 }))
                 .frame(egui::Frame::NONE)
                 .align(egui::Align2::LEFT_CENTER)
                 .desired_width(inner.width()),
@@ -132,8 +138,8 @@ pub(super) fn cookie_paste_box(ui: &mut egui::Ui, text: &mut String, instruction
     ui.add_space(8.0);
     let mut submit = false;
     let buttons = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        if super::widgets::pill(ui, crate::tr!("settings-open-in-browser"), Some(theme::icon::LINK), false).clicked() {
+        ui.spacing_mut().item_spacing = vec2(if touch { 8.0 } else { 16.0 }, 8.0);
+        if super::widgets::pill(ui, crate::tr!("settings-open-in-browser"), Some(crate::theme::icon::LINK), false).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
         if ui.add_enabled_ui(can_submit, |ui| super::widgets::pill(ui, crate::tr!("settings-sign-in"), None, true)).inner.clicked() {
@@ -186,9 +192,21 @@ fn unquote(s: &str) -> &str {
     s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map_or(s, str::trim)
 }
 
+/// Accept either a raw `sp_dc` value or a `sp_dc=...` / full `Cookie:` header snippet.
+pub(super) fn normalize_spotify_sp_dc(raw: &str) -> String {
+    let header = normalize_cookie_header(raw);
+    if let Some(val) = header
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("sp_dc="))
+    {
+        return val.trim().to_owned();
+    }
+    header
+}
+
 #[cfg(test)]
 mod tests {
-    use super::normalize_cookie_header;
+    use super::{normalize_cookie_header, normalize_spotify_sp_dc};
 
     #[test]
     fn cookie_header_strips_optional_header_prefix() {
@@ -216,5 +234,12 @@ mod tests {
         assert_eq!(normalize_cookie_header("Cookie: \"SAPISID=abc\""), "SAPISID=abc");
         assert_eq!(normalize_cookie_header("SAPISID=abc; X=\"q\""), "SAPISID=abc; X=\"q\"");
         assert_eq!(normalize_cookie_header("X=\"q"), "X=\"q");
+    }
+
+    #[test]
+    fn spotify_sp_dc_accepts_raw_value_or_cookie_header() {
+        assert_eq!(normalize_spotify_sp_dc("  aqc123  "), "aqc123");
+        assert_eq!(normalize_spotify_sp_dc("sp_dc=aqc123"), "aqc123");
+        assert_eq!(normalize_spotify_sp_dc("Cookie: sp_t=foo; sp_dc=aqc123; sp_landing=bar"), "aqc123");
     }
 }

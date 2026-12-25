@@ -104,23 +104,28 @@ pub fn menu_fill() -> Color32 {
     }
     let look = &crate::preset::active().app;
     // See-through only when what's behind is really frosted: menus have to stay readable.
-    let alpha = if look.glass.menu.is_some() && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
-    let color = crate::preset::hex(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let alpha = if look.glass.menu.is_some_and(|g| g[0] > 0.0) && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
+    let color = crate::preset::colour(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
     with_alpha(color, alpha)
 }
 
-/// Menu colour for what has no frost behind it (toasts, the selection bar, the volume
-/// popup): never so see-through that it needs the blur to stay readable.
+/// Menu colour for what has no frost behind it (toasts, the selection bar): never so
+/// see-through that it needs the blur to stay readable.
 pub fn menu_fill_solid() -> Color32 {
+    menu_fill_alpha(crate::preset::active().app.menu_look.alpha.max(0.85))
+}
+
+/// Menu colour at an `alpha` of its own, for a menu with its own frost behind it. A theme
+/// file's colour and light mode's white stay solid.
+pub fn menu_fill_alpha(alpha: f32) -> Color32 {
     if let Some(c) = filed(F_MENU) {
         return c;
     }
     if light() {
         return Color32::WHITE;
     }
-    let look = &crate::preset::active().app;
-    let color = crate::preset::hex(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
-    with_alpha(color, look.menu_look.alpha.max(0.85))
+    let color = crate::preset::colour(&crate::preset::active().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    with_alpha(color, alpha)
 }
 
 /// What popups and menus are drawn on.
@@ -133,7 +138,7 @@ pub fn surface_fill() -> Color32 {
     filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(252, 251, 253) } else { Color32::from_rgb(28, 24, 32) })
 }
 
-fn luma(c: Color32) -> f32 {
+pub fn luma(c: Color32) -> f32 {
     0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32
 }
 
@@ -225,7 +230,7 @@ impl FileTheme {
 pub fn theme_template(accent: Color32) -> String {
     let hex = |c: Color32| egui::ecolor::HexColor::Hex6(c).to_string();
     format!(
-        "# ytm-rs colours. One \"name = #rrggbb\" on each line.\n\
+        "# {} colours. One \"name = #rrggbb\" on each line.\n\
          # Save the file and the app follows within a couple of seconds: no restart.\n\
          # Lines starting with # are ignored. Remove the # to use one.\n\
          \n\
@@ -240,6 +245,7 @@ pub fn theme_template(accent: Color32) -> String {
          # background = {}\n\
          # surface = {}\n\
          # menu = {}\n",
+        crate::APP_NAME,
         hex(accent),
         hex(TEXT),
         hex(TEXT_DIM),
@@ -266,7 +272,7 @@ pub fn open_in_editor(path: &std::path::Path) {
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg("-t").arg(path).spawn();
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
-    let cmd = std::process::Command::new("xdg-open").arg(path).spawn();
+    let cmd = crate::open::url(path);
     // Android: a text editor app, given the file to write back to.
     #[cfg(target_os = "android")]
     let cmd: std::io::Result<()> = Ok(crate::android::edit_path(path));
@@ -737,10 +743,30 @@ pub fn panel_radius() -> u8 {
 /// How far a menu's content sits in from its edge.
 pub const MENU_INSET: i8 = 6;
 
+/// Corner radius of menus, dropdowns, tooltips and dialogs: the theme's menu radius, else
+/// its panels', but at least 12 so the rows inside still have a curve of their own.
+pub fn menu_radius() -> u8 {
+    let a = &crate::preset::active().app;
+    a.menu_radius.unwrap_or(a.panel_radius.max(12.0)).clamp(0.0, 32.0) as u8
+}
+
 /// Corner radius of a row or field inside a menu: the menu's less the inset, so the two
 /// curves run parallel instead of the inner one bulging into the corner.
 pub fn menu_item_radius() -> f32 {
-    (panel_radius() as f32 - MENU_INSET as f32).max(0.0)
+    (menu_radius() as f32 - MENU_INSET as f32).max(0.0)
+}
+
+/// A hovered menu row's corner radius: the theme's own, else [`menu_item_radius`].
+pub fn menu_row_radius() -> f32 {
+    crate::preset::active().app.menu_look.row_radius.map_or_else(menu_item_radius, |r| r.clamp(0.0, 32.0))
+}
+
+/// A corner that is `px` in the default theme, scaled to this theme's menus, so boxes
+/// with no radius setting of their own still look as round or square as the rest.
+pub fn corner(px: f32) -> f32 {
+    /// The default theme's menu radius, which these fixed corners were drawn against.
+    const BASE: f32 = 14.0;
+    (px * menu_radius() as f32 / BASE).round().clamp(0.0, 32.0)
 }
 
 /// Strength of card hover zoom/lift.
@@ -795,19 +821,42 @@ pub fn on_fill(fill: Color32) -> Color32 {
 
 /// `c`, with only as much black mixed in as it takes to reach this contrast on a light `bg`.
 pub fn deepen(c: Color32, bg: Color32, ratio: f32) -> Color32 {
+    toward(c, Color32::BLACK, bg, ratio)
+}
+
+/// `c`, with only as much white mixed in as it takes to reach this contrast on a dark `bg`.
+pub fn lighten(c: Color32, bg: Color32, ratio: f32) -> Color32 {
+    toward(c, Color32::WHITE, bg, ratio)
+}
+
+fn toward(c: Color32, end: Color32, bg: Color32, ratio: f32) -> Color32 {
     if contrast(c, bg) >= ratio {
         return c;
     }
     let (mut lo, mut hi) = (0.0, 1.0);
     for _ in 0..8 {
         let mid = (lo + hi) / 2.0;
-        if contrast(lerp_color(c, Color32::BLACK, mid), bg) >= ratio {
+        if contrast(lerp_color(c, end, mid), bg) >= ratio {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    lerp_color(c, Color32::BLACK, hi)
+    lerp_color(c, end, hi)
+}
+
+static BEHIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_le_bytes([24, 24, 24, 255]));
+
+/// About what a dark page (or now playing) shows behind its text, its art as dimmed: as last
+/// drawn, so what's drawn over it can keep its contrast.
+pub fn behind() -> Color32 {
+    let [r, g, b, _] = BEHIND.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// See [`behind`].
+pub fn set_behind(c: Color32) {
+    BEHIND.store(u32::from_le_bytes(c.to_array()), std::sync::atomic::Ordering::Relaxed);
 }
 
 // ------------------------------------------------------------------ motion
@@ -859,6 +908,22 @@ pub fn set_anim_speed(ctx: &egui::Context, factor: f32) {
     let factor = if factor >= ANIM_OFF { ANIM_OFF } else { factor.clamp(ANIM_SPEED_RANGE.0, ANIM_SPEED_RANGE.1) };
     if ANIM_SPEED.swap(factor.to_bits(), std::sync::atomic::Ordering::Relaxed) != factor.to_bits() {
         ctx.global_style_mut(egui_timings);
+    }
+}
+
+/// Settings › Appearance › Rubber band scrolling (macOS).
+static RUBBER_BAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether a page pulls past its ends and springs back: only on macOS, and only while the
+/// listener leaves it on.
+fn rubber_band() -> bool {
+    cfg!(target_os = "macos") && RUBBER_BAND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set whether pages pull past their ends on macOS.
+pub fn set_rubber_band(ctx: &egui::Context, on: bool) {
+    if RUBBER_BAND.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        ctx.global_style_mut(|s| s.spacing.scroll.kinetic.rubber_band = rubber_band());
     }
 }
 
@@ -994,6 +1059,7 @@ pub mod icon {
     /// Lucide 0.460's, added to the subset with `airplay` (the font's own codepoints).
     pub const MONITOR_SPEAKER: char = '\u{e210}';
     pub const AIRPLAY: char = '\u{e039}';
+    pub const CAST: char = '\u{e06a}';
     pub const MIC_VOCAL: char = '\u{e349}';
     pub const X: char = '\u{e1b2}';
     pub const HISTORY: char = '\u{e1f5}';
@@ -1015,6 +1081,8 @@ pub mod icon {
     pub const SHRINK: char = '\u{e220}';
     pub const UPLOAD: char = '\u{e19e}';
     pub const USERS: char = '\u{e1a4}';
+    /// Not in the icon font: `icon_at` draws Lucide's chart-no-axes-column for it.
+    pub const CHART: char = '\u{f0000}';
     pub const COPY: char = '\u{e09e}';
     pub const LINK: char = '\u{e102}';
     pub const CROWN: char = '\u{e1d6}';
@@ -1101,6 +1169,10 @@ static FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// a frame laid out before egui swaps fonts in never names a missing family.
 static CHOICE: std::sync::RwLock<Option<Chosen>> = std::sync::RwLock::new(None);
 
+/// The listener's lyrics font (Settings › Lyrics), for the lines themselves, over the
+/// font above. Empty: that one, or the theme's.
+static LYRIC_FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
 /// Other installed fonts the theme names (its lyrics, romanization, translation), through
 /// the same always-there families as the one above, "extra0-<weight>" and on.
 static EXTRAS: std::sync::RwLock<Vec<Chosen>> = std::sync::RwLock::new(Vec::new());
@@ -1145,6 +1217,16 @@ pub fn font_choice() -> String {
     FONT_CHOICE.read().unwrap().clone()
 }
 
+pub fn set_lyric_font_choice(name: &str) {
+    *LYRIC_FONT_CHOICE.write().unwrap() = name.to_owned();
+    // A bundled face installs nothing new, yet the lyrics laid out in the old one must go.
+    FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn lyric_font_choice() -> String {
+    LYRIC_FONT_CHOICE.read().unwrap().clone()
+}
+
 /// Whether the listener's font is `name`, without copying it.
 pub fn font_choice_is(name: &str) -> bool {
     *FONT_CHOICE.read().unwrap() == name
@@ -1159,11 +1241,14 @@ pub fn effective_font(theme_font: &str) -> String {
 /// The family key for a font name: a bundled face, "choice" for the installed font the
 /// listener picked (once loaded), else Inter.
 fn font_key(name: &str) -> &'static str {
-    let name = effective_font(name);
-    if let Some(k) = lyric_key(&name) {
+    key_of(&effective_font(name))
+}
+
+fn key_of(name: &str) -> &'static str {
+    if let Some(k) = lyric_key(name) {
         return k;
     }
-    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(&name);
+    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(name);
     if CHOICE.read().unwrap().as_ref().is_some_and(named) {
         return "choice";
     }
@@ -1192,12 +1277,77 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// Inter has them (Vietnamese, Greek or Cyrillic in DM Sans, Figtree, …), the whole
 /// text is set in Inter rather than mixing two typefaces letter by letter.
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
-    let key = font_key(name);
-    let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
+    font_for_text(font_key(name), weight, size, text)
+}
+
+/// `lyric_font_for` for the lyric lines themselves, in the listener's lyrics font if
+/// they picked one. Romanization and translation keep `lyric_font_for`.
+pub fn lyric_line_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    lyric_line_font_with(&LYRIC_FONT_CHOICE.read().unwrap(), name, weight, size, text)
+}
+
+/// `lyric_line_font_for` with the lyrics font given (empty: none chosen).
+pub fn lyric_line_font_with(lyric: &str, name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    if lyric.is_empty() { font_for_text(font_key(name), weight, size, text) } else { chosen_font_for_text(key_of(lyric), weight, size, text) }
+}
+
+fn font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let key = if key != "inter" && letters_check(key, text, lacks_letters) { "inter" } else { key };
     family(key, weight, size)
 }
 
-fn lacks_letters(key: &str, text: &str) -> bool {
+/// `font_for_text` for a font the listener chose for the lyrics: it stays on lines it
+/// covers only in part (a Bengali font on a line with English words), the letters it
+/// lacks coming from the fallback fonts. The whole line goes to Inter only when the font
+/// has none of its letters, or lacks accented letters whose plain ones it has, which
+/// would mix two typefaces inside one word (Vietnamese in DM Sans).
+fn chosen_font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let key = if key != "inter" && letters_check(key, text, chosen_needs_inter) { "inter" } else { key };
+    family(key, weight, size)
+}
+
+/// Whether a font has a character.
+type Charmap<'a> = &'a dyn Fn(char) -> bool;
+
+/// Any letter in `text` that the font lacks and Inter has.
+fn lacks_letters(text: &str, has: Charmap, inter: Charmap) -> bool {
+    text.chars().any(|c| c.is_alphabetic() && !has(c) && inter(c))
+}
+
+fn chosen_needs_inter(text: &str, has: Charmap, inter: Charmap) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let (mut covered, mut lacking) = (false, false);
+    // Whether the last letter was one the font has, for accents typed as combining marks.
+    let mut base_has = false;
+    for c in text.chars() {
+        if unicode_normalization::char::is_combining_mark(c) {
+            // `e` + U+0301 breaks the word just like a precomposed `é` the font lacks.
+            if base_has && !has(c) && inter(c) {
+                return true;
+            }
+            continue;
+        }
+        base_has = false;
+        if !c.is_alphabetic() {
+            continue;
+        }
+        if has(c) {
+            covered = true;
+            base_has = true;
+        } else if inter(c) {
+            let base = std::iter::once(c).nfd().next().filter(|b| *b != c);
+            if base.is_some_and(has) {
+                return true;
+            }
+            lacking = true;
+        }
+    }
+    lacking && !covered
+}
+
+/// Runs `check` on `text` with the charmaps of the font behind `key` and Inter's. False
+/// for a font it can't read.
+fn letters_check(key: &str, text: &str, check: fn(&str, Charmap, Charmap) -> bool) -> bool {
     use skrifa::MetadataProvider;
     let face = match key {
         "choice" => match CHOICE.read().unwrap().as_ref() {
@@ -1215,7 +1365,7 @@ fn lacks_letters(key: &str, text: &str) -> bool {
     };
     let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(INTER[0])) else { return false };
     let (has, inter) = (font.charmap(), inter.charmap());
-    text.chars().any(|c| c.is_alphabetic() && has.map(c).is_none() && inter.map(c).is_some())
+    check(text, &|c| has.map(c).is_some(), &|c| inter.map(c).is_some())
 }
 
 // ------------------------------------------------------------------ installed fonts
@@ -1223,6 +1373,8 @@ fn lacks_letters(key: &str, text: &str) -> bool {
 /// A font family installed on this PC, for the font setting.
 pub struct SysFamily {
     pub name: String,
+    /// Whether it has Latin letters. One without (a Bengali font) suits the lyrics only.
+    pub latin: bool,
     faces: Vec<SysFace>,
 }
 
@@ -1291,8 +1443,8 @@ fn font_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// Every upright, normal-width face of a text font (one that maps Latin letters), by
-/// family. Only names and attributes are read; nothing stays mapped.
+/// Every upright, normal-width face of a text font, by family. Only names and
+/// attributes are read; nothing stays mapped.
 fn scan_fonts() -> Vec<SysFamily> {
     use skrifa::{MetadataProvider, attribute::Style, string::StringId};
     let mut files = Vec::new();
@@ -1318,9 +1470,10 @@ fn scan_fonts() -> Vec<SysFamily> {
         for (index, font) in fonts.fonts().enumerate() {
             let Ok(font) = font else { continue };
             let cmap = font.charmap();
-            if cmap.is_symbol() || cmap.map('a').is_none() || cmap.map('Z').is_none() {
+            if cmap.is_symbol() {
                 continue;
             }
+            let latin = cmap.map('a').is_some() && cmap.map('Z').is_some();
             let attrs = font.attributes();
             if attrs.style != Style::Normal || (attrs.stretch.ratio() - 1.0).abs() > 0.01 {
                 continue;
@@ -1334,7 +1487,9 @@ fn scan_fonts() -> Vec<SysFamily> {
             let wght = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght")).map(|a| (a.min_value(), a.max_value()));
             let opsz = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"opsz")).map(|a| (a.min_value(), a.max_value()));
             let face = SysFace { path: path.clone(), index: index as u32, weight: attrs.weight.value(), wght, opsz };
-            families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, faces: Vec::new() }).faces.push(face);
+            let family = families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, latin, faces: Vec::new() });
+            family.latin |= latin;
+            family.faces.push(face);
         }
     }
     families.into_values().collect()
@@ -1381,6 +1536,10 @@ fn load_choice(ui_font: &str, others: &[&str]) {
             extras.push(n);
         }
     }
+    let lyric = lyric_font_choice();
+    if wanted(&lyric) && !lyric.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&lyric)) {
+        extras.insert(0, lyric);
+    }
     extras.truncate(EXTRA_KEYS.len());
     let name = wanted(&ui_name).then_some(ui_name);
     if CHOICE.read().unwrap().as_ref().map(|c| &c.name) == name.as_ref() && EXTRAS.read().unwrap().iter().map(|c| &c.name).eq(extras.iter()) {
@@ -1408,19 +1567,55 @@ fn load_installed(all: &[SysFamily], name: String) -> Option<Chosen> {
 // symbols and emoji in titles would render as boxes. Memory-mapped, not read, so a
 // 20 MB CJK collection costs only the glyph pages actually drawn.
 #[cfg(windows)]
-const CANDIDATES: &[(&str, u32)] = &[
-    ("C:\\Windows\\Fonts\\segoeui.ttf", 0),   // Latin ext., Greek, Cyrillic, Arabic, Hebrew
-    ("C:\\Windows\\Fonts\\seguisym.ttf", 0),  // symbols, arrows, dingbats
-    ("C:\\Windows\\Fonts\\YuGothM.ttc", 0),   // Japanese
-    ("C:\\Windows\\Fonts\\msyh.ttc", 0),      // Simplified Chinese
-    ("C:\\Windows\\Fonts\\msjh.ttc", 0),      // Traditional Chinese
-    ("C:\\Windows\\Fonts\\malgun.ttf", 0),    // Korean
-    ("C:\\Windows\\Fonts\\Nirmala.ttc", 0),   // Indic scripts
-    ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
-    ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0),  // Thai, Lao, Khmer
-    ("C:\\Windows\\Fonts\\ebrima.ttf", 0),    // Ethiopic, N'Ko, etc.
-    ("C:\\Windows\\Fonts\\seguiemj.ttf", 0),  // emoji (drawn monochrome)
-];
+const WIN_JA: (&str, u32) = ("C:\\Windows\\Fonts\\YuGothM.ttc", 0);
+#[cfg(windows)]
+const WIN_ZH_CN: (&str, u32) = ("C:\\Windows\\Fonts\\msyh.ttc", 0);
+#[cfg(windows)]
+const WIN_ZH_TW: (&str, u32) = ("C:\\Windows\\Fonts\\msjh.ttc", 0);
+#[cfg(windows)]
+const WIN_KO: (&str, u32) = ("C:\\Windows\\Fonts\\malgun.ttf", 0);
+
+#[cfg(windows)]
+fn cjk_order(locale: &str) -> Option<[(&'static str, u32); 4]> {
+    let lower = locale.to_ascii_lowercase();
+    let tag = lower.as_str();
+    // Traditional Chinese (Taiwan, Hong Kong, Macau) uses Microsoft JhengHei before Simplified;
+    // Simplified Chinese uses Microsoft YaHei; Japanese and Korean prefer Yu Gothic / Malgun Gothic.
+    if tag.starts_with("zh-tw") || tag.starts_with("zh-hk") || tag.starts_with("zh-mo") || tag.starts_with("zh-hant") {
+        Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO])
+    } else if tag == "zh" || tag.starts_with("zh-") {
+        Some([WIN_ZH_CN, WIN_ZH_TW, WIN_JA, WIN_KO])
+    } else if tag == "ja" || tag.starts_with("ja-") {
+        Some([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO])
+    } else if tag == "ko" || tag.starts_with("ko-") {
+        Some([WIN_KO, WIN_JA, WIN_ZH_CN, WIN_ZH_TW])
+    } else {
+        None
+    }
+}
+
+/// Windows fallback order: CJK fonts share many Han characters with distinct regional glyphs
+/// and weights (e.g. Yu Gothic Medium vs. Microsoft YaHei Regular), so the active UI language's
+/// script must come first—even when it differs from the OS locale (such as Chinese UI on
+/// Japanese Windows)—falling back to the OS locale only when the UI language is non-CJK.
+#[cfg(windows)]
+fn windows_candidates() -> Vec<(&'static str, u32)> {
+    let cjk = cjk_order(&crate::i18n::current())
+        .or_else(|| sys_locale::get_locales().find_map(|l| cjk_order(&l)))
+        .unwrap_or([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO]);
+    let mut out = vec![
+        ("C:\\Windows\\Fonts\\segoeui.ttf", 0),  // Latin ext., Greek, Cyrillic, Arabic, Hebrew
+        ("C:\\Windows\\Fonts\\seguisym.ttf", 0), // symbols, arrows, dingbats
+    ];
+    out.extend(cjk);
+    out.extend([
+        ("C:\\Windows\\Fonts\\Nirmala.ttc", 0),  // Indic scripts
+        ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
+        ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0), // Thai, Lao, Khmer
+        ("C:\\Windows\\Fonts\\ebrima.ttf", 0),   // Ethiopic, N'Ko, etc.
+    ]);
+    out
+}
 
 /// Semibold and bold faces of the fallbacks, so text in a script the primary font
 /// lacks comes out at the weight the line asks for, not regular inside a bold title
@@ -1452,8 +1647,7 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-// Android's own Noto fonts (the colour emoji are a bitmap font egui can't draw: its
-// own monochrome emoji stand in).
+// Android's own Noto fonts.
 #[cfg(target_os = "android")]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/system/fonts/Roboto-Regular.ttf", 0),               // Latin ext., Greek, Cyrillic
@@ -1478,6 +1672,23 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+];
+
+// Native color emoji fonts, after the other fallbacks: these keep drawing the plain symbols
+// they share (♥ ▶ ✔), and epaint (vendor/epaint, family.rs) picks a color font only for
+// emoji (😀, ❤️, 1️⃣). egui's bundled monochrome emoji stay the last resort.
+#[cfg(windows)]
+const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
+#[cfg(target_os = "macos")]
+const COLOR_EMOJI: &[&str] = &["/System/Library/Fonts/Apple Color Emoji.ttc"];
+#[cfg(target_os = "android")]
+const COLOR_EMOJI: &[&str] = &["/system/fonts/NotoColorEmoji.ttf"];
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+const COLOR_EMOJI: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
 ];
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
@@ -1541,10 +1752,16 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     let fallback_w = |w: usize| if w > 2 { 0 } else { w };
     static SYSTEM: std::sync::OnceLock<Fallbacks> = std::sync::OnceLock::new();
     let system = SYSTEM.get_or_init(|| {
+        #[cfg(windows)]
+        let candidates = windows_candidates();
+        #[cfg(not(windows))]
+        let candidates = CANDIDATES;
         std::array::from_fn(|w| {
-            CANDIDATES
+            candidates
                 .iter()
-                .filter_map(|&(path, index)| {
+                .copied()
+                .chain(COLOR_EMOJI.iter().map(|&path| (path, 0)))
+                .filter_map(|(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));
                     heavy.and_then(mapped).or_else(|| mapped((path, index)))
@@ -1666,9 +1883,9 @@ fn map(path: impl AsRef<std::path::Path>) -> Option<&'static [u8]> {
 /// `lyrics`: the lyrics look in use, another theme's when the listener picked one.
 pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
+    let dim = crate::preset::colour(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
-    TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
+    TEXT_OVER.store(crate::preset::colour(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     install_style(ctx);
     install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
@@ -1701,11 +1918,10 @@ pub fn install_style(ctx: &egui::Context) {
         // egui fades a scrolled list's edges in its own panel colour, square: over the app's
         // own backgrounds that's a dark band, showing at the corners of a rounded row.
         s.spacing.scroll.fade.strength = 0.0;
-        // A page stops at its ends under a finger, as it does under the wheel and the
-        // touchpad, instead of pulling past them and springing back (#190). Not on macOS:
-        // there the trackpad's scrolling reaches egui untouched, and egui stretches it
-        // past the ends as macOS itself does. Macs have no touch screens.
-        s.spacing.scroll.kinetic.rubber_band = cfg!(target_os = "macos");
+        // Outside macOS a page stops at its ends instead of pulling past them and springing
+        // back (#190). On macOS it springs back, as the system's scrolling does, while the
+        // listener's setting is on (#831).
+        s.spacing.scroll.kinetic.rubber_band = rubber_band();
         if crate::preset::active().app.hide_scrollbars {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
@@ -1740,7 +1956,7 @@ fn visuals() -> egui::Visuals {
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     let pr = egui::CornerRadius::same(p.app.panel_radius.clamp(0.0, 32.0) as u8);
     v.window_corner_radius = pr;
-    v.menu_corner_radius = p.app.menu_radius.map_or(pr, |r| egui::CornerRadius::same(r.clamp(0.0, 32.0) as u8));
+    v.menu_corner_radius = egui::CornerRadius::same(menu_radius());
     v.window_stroke = egui::Stroke::new(1.0, if p.app.menu_border > 0.0 { with_alpha(if light() { Color32::BLACK } else { Color32::WHITE }, p.app.menu_border) } else { glass(0.08) });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(if light() { 0.16 } else { 0.5 }) };
     if let Some([y, blur, a]) = p.app.menu_look.shadow {
@@ -1760,7 +1976,7 @@ fn visuals() -> egui::Visuals {
         w.fg_stroke.color = text();
     }
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, glass(0.08));
-    if let Some(c) = crate::preset::hex(&p.app.scrollbar_color).filter(|_| !light()) {
+    if let Some(c) = crate::preset::colour(&p.app.scrollbar_color).filter(|_| !light()) {
         // Scrollbar handles take these.
         v.widgets.inactive.fg_stroke.color = c;
         v.widgets.hovered.fg_stroke.color = c;
@@ -1780,6 +1996,37 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lyrics font the listener chose stays on a line it covers in part; the app font
+    /// (and a theme's) still sets such a line in Inter whole.
+    #[test]
+    fn a_chosen_lyrics_font_keeps_lines_it_covers_in_part() {
+        let latin = |c: char| c.is_ascii_alphabetic();
+        let inter = |_: char| true;
+        let chosen = |t: &str| chosen_needs_inter(t, &latin, &inter);
+        assert!(!chosen("Привет love"), "mixed script keeps the chosen font");
+        assert!(!chosen("love"));
+        assert!(chosen("Привет"), "none of its letters: Inter");
+        assert!(chosen("Người ta"), "accents it lacks on letters it has would mix faces in a word");
+        assert!(lacks_letters("Привет love", &latin, &inter), "the app font's rule is unchanged");
+        // Letters neither has don't count: the fallback fonts draw them either way.
+        assert!(!chosen("নমস্কার love"));
+        assert!(!chosen_needs_inter("নমস্কার love", &latin, &latin));
+        // An accent typed as a combining mark the font lacks, on a letter it has.
+        assert!(chosen("Ne\u{301}e"), "e + U+0301 goes to Inter like a precomposed é");
+        let latin_acute = |c: char| c.is_ascii_alphabetic() || c == '\u{301}';
+        assert!(!chosen_needs_inter("Ne\u{301}e", &latin_acute, &inter), "a font with the mark keeps it");
+
+        // With the real DM Sans, which has no Cyrillic.
+        let w = crate::preset::Weight::Regular;
+        let name = |f: FontId| match f.family {
+            FontFamily::Name(n) => n.to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет love")), "dmsans-0");
+        assert_eq!(name(font_for_text("dmsans", w, 20.0, "Привет love")), "inter-0");
+        assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет")), "inter-0");
+    }
 
     #[test]
     fn at_the_usual_animation_speed_transitions_run_as_they_always_have() {
@@ -1868,6 +2115,22 @@ mod tests {
         assert!(pulled_past_top(false) > 10.0);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rubber_band_scrolling_follows_its_setting() {
+        let ctx = egui::Context::default();
+        let stretches = |ctx: &egui::Context| ctx.global_style().spacing.scroll.kinetic.rubber_band;
+        install_style(&ctx);
+        assert!(stretches(&ctx));
+        set_rubber_band(&ctx, false);
+        assert!(!stretches(&ctx));
+        // A theme change installs the style again, and the setting holds through it.
+        install_style(&ctx);
+        assert!(!stretches(&ctx));
+        set_rubber_band(&ctx, true);
+        assert!(stretches(&ctx));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_portals_color_scheme_reads_from_one_variant_or_two() {
@@ -1908,19 +2171,45 @@ mod tests {
         assert_eq!(deepen(dark, BG_LIGHT, 3.0), dark);
     }
 
+    #[test]
+    fn lightening_reaches_the_contrast_and_leaves_what_has_it() {
+        // A blue cover's accent on its playing row was 2:1.
+        let (blue, row) = (Color32::from_rgb(0x2c, 0x57, 0xdc), Color32::from_rgb(0x24, 0x35, 0x63));
+        assert!(contrast(blue, row) < 2.1);
+        let light = lighten(blue, row, 4.5);
+        assert!((4.5..4.8).contains(&contrast(light, row)), "{light:?}");
+        // Still blue.
+        assert!(light.b() > light.r() + 40, "{light:?}");
+        let pale = Color32::from_rgb(0xc0, 0xd8, 0xff);
+        assert_eq!(lighten(pale, row, 4.5), pale);
+    }
+
     fn fixed(weight: f32) -> SysFace {
         SysFace { path: std::path::PathBuf::new(), index: 0, weight, wght: None, opsz: None }
     }
 
     #[test]
     fn extra_bold_takes_the_nearest_face_to_800() {
-        let family = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
+        let family = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
         assert_eq!(closest_face(&family, 800.0).unwrap().weight, 800.0);
-        let lighter = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0)] };
+        let lighter = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0)] };
         assert_eq!(closest_face(&lighter, 800.0).unwrap().weight, 700.0);
         // A variable font that reaches it is as close as it gets.
-        let variable = SysFamily { name: "Test".into(), faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
+        let variable = SysFamily { name: "Test".into(), latin: true, faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
         assert_eq!(closest_face(&variable, 800.0).unwrap().wght, Some((100.0, 900.0)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cjk_fallback_prefers_the_active_scripts_font() {
+        assert_eq!(cjk_order("zh-CN"), Some([WIN_ZH_CN, WIN_ZH_TW, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-Hans-CN"), Some([WIN_ZH_CN, WIN_ZH_TW, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-TW"), Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-HK"), Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-Hant"), Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("ja-JP"), Some([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO]));
+        assert_eq!(cjk_order("ko-KR"), Some([WIN_KO, WIN_JA, WIN_ZH_CN, WIN_ZH_TW]));
+        assert_eq!(cjk_order("en-US"), None);
     }
 
     /// The font atlas stays 4096 wide on a GPU that allows 16384, so it can't grow

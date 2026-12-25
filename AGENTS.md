@@ -30,6 +30,12 @@ call, what the screen should do. Antigravity does them, then deletes or ticks ea
 - Before handing back: `cargo ndk -t arm64-v8a -P 26 build --lib` (Android) and
   `cargo test --lib` (desktop) must pass.
 
+## Upstream (Aeri, formerly ytm-rs)
+
+`origin` is grapedjuice/ytm-rs, now named Aeri. This repo shares no git history with it, so
+updates are merged three-way by hand. Last synced commit: `e906fcf0` (Aeri 0.5.0). Use it as
+the base of the next merge, and change it here afterwards.
+
 ## Rules both keep
 
 - Keep the "Based on ytm-rs by grapedjuice" credit (README, About page): GPL-3.0.

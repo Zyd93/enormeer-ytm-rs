@@ -43,9 +43,14 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn new(_icon: &crate::appicon::Variant, wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
+    pub fn new(_icon: &crate::appicon::Variant, _wait: bool, wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
         let _ = WAKE.set(Box::new(wake));
         Ok(Self { shown: true, now: None })
+    }
+
+    /// Always a way back: the notification, the launcher and Recents.
+    pub fn visible(&self) -> bool {
+        true
     }
 
     pub fn set_shown(&mut self, shown: bool) {
@@ -80,3 +85,10 @@ extern "system" fn Java_io_github_zyd93_enormeer_Bridge_nativeTray(_: jni::JNIEn
 pub fn take() -> Vec<Cmd> {
     std::mem::take(&mut *PENDING.lock().unwrap())
 }
+
+/// The notification has no window that could take the app's focus.
+pub fn interacting() -> bool {
+    false
+}
+
+pub fn finish_interaction() {}

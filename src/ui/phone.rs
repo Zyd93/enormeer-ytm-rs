@@ -263,7 +263,7 @@ pub fn pip(app: &mut App, ui: &mut egui::Ui, now: f64) {
     if let Some(t) = app.current().cloned() {
         let side = r.width().min(r.height());
         let art = egui::Rect::from_center_size(r.center(), egui::Vec2::splat(side));
-        super::widgets::paint_cover(ui, art, &t.thumbs, 0.0, 1.0);
+        super::widgets::paint_song_cover(ui, art, &t, 0.0);
     }
 }
 
@@ -330,7 +330,7 @@ fn current_lyric_line(app: &App) -> Option<String> {
     if lyrics.sync == crate::lyrics::Sync::None || !app.playing() {
         return None;
     }
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
     let t = ((pos - off) * 1000.0) as i32;
     let line = lyrics.lines.iter().rev().find(|l| l.start <= t)?;
@@ -345,10 +345,10 @@ fn auto(app: &mut App, ctx: &egui::Context) {
     if app.downloads.is_none() {
         app.read_downloads();
     }
-    let lists: [(&str, &[Track]); 3] = [
-        ("queue", app.queue.tracks.as_slice()),
-        ("downloads", app.downloads.as_deref().unwrap_or_default()),
-        ("phone", app.phone.as_deref().unwrap_or_default()),
+    let lists: [(&str, Vec<&Track>); 3] = [
+        ("queue", app.queue.entries.iter().take(200).map(|e| &e.track).collect()),
+        ("downloads", app.downloads.iter().flatten().take(200).collect()),
+        ("phone", app.phone.iter().flatten().take(200).collect()),
     ];
     // Every id in order: a reordered queue is a new list (the car picks by position).
     let key = {
@@ -356,7 +356,7 @@ fn auto(app: &mut App, ctx: &egui::Context) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for (name, l) in &lists {
             name.hash(&mut h);
-            for t in l.iter().take(200) {
+            for t in l {
                 t.id.hash(&mut h);
                 t.title.hash(&mut h);
             }
@@ -370,7 +370,7 @@ fn auto(app: &mut App, ctx: &egui::Context) {
             lists
                 .iter()
                 .map(|(name, l)| {
-                    let rows = l.iter().take(200).map(|t| serde_json::json!({"title": t.title, "artist": t.artist_line(), "art": t.thumbs.first().map(|th| th.url.clone()).unwrap_or_default()}));
+                    let rows = l.iter().map(|t| serde_json::json!({"title": t.title, "artist": t.artist_line(), "art": t.thumbs.first().map(|th| th.url.clone()).unwrap_or_default()}));
                     ((*name).to_owned(), serde_json::Value::Array(rows.collect()))
                 })
                 .collect(),

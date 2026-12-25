@@ -14,3 +14,4 @@ result
 android/out/
 /target-desktop/
 /target-release/
+/.wrangler/

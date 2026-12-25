@@ -6,11 +6,15 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "android")]
+use rodio::cpal;
+
 use super::Problem;
 
 pub enum Event {
-    /// The samples' rate, before any.
-    Rate(u32),
+    /// The samples' rate, and how many channels the device had before they were folded to
+    /// mono, before any.
+    Rate(u32, usize),
     Audio(Vec<f32>),
     Failed(Problem),
 }
@@ -50,7 +54,8 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
         return Ok(());
     }
     let channels = config.channels() as usize;
-    let _ = tx.send(Event::Rate(config.sample_rate()));
+    log::info!("recognize: capturing {} Hz, {channels} channels, {}", config.sample_rate(), config.sample_format());
+    let _ = tx.send(Event::Rate(config.sample_rate(), channels));
 
     fn build<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, tx: &Tx) -> Result<cpal::Stream, cpal::Error>
     where
@@ -110,7 +115,8 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     let rate = super::signature::SAMPLE_RATE;
     // Not installed (pulseaudio-utils; libpulse on Arch).
     let mut child = Command::new("parec")
-        .args(["--device=@DEFAULT_MONITOR@", "--raw", "--format=float32le", "--channels=1", "--latency-msec=50", "--client-name=ytm-rs"])
+        .args(["--device=@DEFAULT_MONITOR@", "--raw", "--format=float32le", "--channels=1", "--latency-msec=50"])
+        .arg(format!("--client-name={}", crate::APP_NAME))
         .arg(format!("--rate={rate}"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -118,7 +124,8 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
         .spawn()
         .map_err(|e| failed(format!("parec: {e}"), Problem::Unsupported))?;
     let mut out = child.stdout.take().ok_or(Problem::Unsupported)?;
-    let _ = tx.send(Event::Rate(rate));
+    log::info!("recognize: capturing {rate} Hz, 1 channel, f32");
+    let _ = tx.send(Event::Rate(rate, 1));
     let audio = tx.clone();
     // Reads until parec is gone: 50 ms at a time.
     let reader = std::thread::spawn(move || {
@@ -144,12 +151,13 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     let _ = reader.join();
     done
 }
+
 /// Android: what the phone hears, from its microphone (Android keeps other apps' sound
 /// from being recorded without a screen-capture prompt). Asks for the permission first.
 #[cfg(target_os = "android")]
 fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
-    use rodio::cpal;
-    use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::SampleFormat;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
     const MIC: &str = "android.permission.RECORD_AUDIO";
     if !crate::android::permission(MIC) {
@@ -171,35 +179,36 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     let device = cpal::default_host().default_input_device().ok_or(Problem::NoDevice)?;
     let config = device.default_input_config().map_err(|e| failed(e, Problem::NoDevice))?;
     let channels = config.channels() as usize;
-    let _ = tx.send(Event::Rate(config.sample_rate()));
+    log::info!("recognize: capturing {} Hz, {channels} channels, {}", config.sample_rate(), config.sample_format());
+    let _ = tx.send(Event::Rate(config.sample_rate(), channels));
     let (audio_tx, lost) = (tx.clone(), tx.clone());
-    let mut c: cpal::StreamConfig = config.config();
-    c.buffer_size = cpal::BufferSize::Default;
+    // The microphone went away: this recording is over. Not a glitch.
+    let err = move |e: cpal::Error| {
+        use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
+        if !matches!(e.kind(), Xrun | RealtimeDenied | DeviceChanged) {
+            log::warn!("recognize: microphone: {e}");
+            let _ = lost.send(Event::Failed(Problem::DeviceChanged));
+        }
+    };
+    let c = config.config();
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => device.build_input_stream(
-            &c,
+        SampleFormat::F32 => device.build_input_stream(
+            c,
             move |data: &[f32], _: &_| {
-                let _ = audio_tx.send(Event::Audio(if channels <= 1 { data.to_vec() } else { data.chunks_exact(channels).map(|f| (f[0] + f[1]) / 2.0).collect() }));
+                let _ = audio_tx.send(Event::Audio(mono(data, channels)));
             },
-            move |e| {
-                log::warn!("recognize: microphone: {e}");
-                let _ = lost.send(Event::Failed(Problem::DeviceChanged));
-            },
+            err,
             None,
         ),
-        cpal::SampleFormat::I16 => device.build_input_stream(
-            &c,
+        SampleFormat::I16 => device.build_input_stream(
+            c,
             move |data: &[i16], _: &_| {
-                let f = |s: i16| s as f32 / 32768.0;
-                let _ = audio_tx.send(Event::Audio(if channels <= 1 { data.iter().map(|&s| f(s)).collect() } else { data.chunks_exact(channels).map(|x| (f(x[0]) + f(x[1])) / 2.0).collect() }));
+                let _ = audio_tx.send(Event::Audio(mono(data, channels)));
             },
-            move |e| {
-                log::warn!("recognize: microphone: {e}");
-                let _ = lost.send(Event::Failed(Problem::DeviceChanged));
-            },
+            err,
             None,
         ),
-        f => return Err(failed(format!("can't record {f:?}"), Problem::Unsupported)),
+        f => return Err(failed(format!("can't record {f}"), Problem::Unsupported)),
     }
     .map_err(|e| failed(e, Problem::Unsupported))?;
     stream.play().map_err(|e| failed(e, Problem::Unsupported))?;
@@ -222,7 +231,7 @@ fn failed(e: impl std::fmt::Display, p: Problem) -> Problem {
 
 /// Interleaved frames as mono: the front left and right, which is where stereo music plays
 /// on a surround output too (rodio's mono would keep the left alone).
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 fn mono<T: Copy>(data: &[T], channels: usize) -> Vec<f32>
 where
     f32: cpal::FromSample<T>,
@@ -252,15 +261,15 @@ mod tests {
         std::thread::sleep(Duration::from_secs(1));
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
-        let (mut rate, mut samples) = (0, 0);
+        let (mut rate, mut channels, mut samples) = (0, 0, 0);
         while let Ok(e) = rx.try_recv() {
             match e {
-                Event::Rate(r) => rate = r,
+                Event::Rate(r, c) => (rate, channels) = (r, c),
                 Event::Audio(a) => samples += a.len(),
                 Event::Failed(p) => panic!("{p:?}"),
             }
         }
-        println!("{samples} samples at {rate} Hz");
+        println!("{samples} samples at {rate} Hz from {channels} channels");
         assert!(rate > 0 && samples as u32 > rate / 2, "{samples} samples at {rate} Hz");
     }
 

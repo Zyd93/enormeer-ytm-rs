@@ -1,15 +1,21 @@
 //! The system's file pickers, in place of rfd's dialogs: the same calls the desktop
 //! makes (`FileDialog::new().add_filter(..).pick_files()`), blocking on the thread
 //! that asks. Picked documents are copied into the cache (Android hands out
-//! `content://` links, not paths); a picked folder is a path on shared storage.
+//! `content://` links, not paths); a picked folder is a path on shared storage, and a
+//! file to save goes in the Download folder.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{Answer, ask, start_request};
+
+/// The phone's shared Download folder: any kind of file may go there, and file managers
+/// show it.
+const DOWNLOAD: &str = "/storage/emulated/0/Download";
 
 #[derive(Default)]
 pub struct FileDialog {
     exts: Vec<String>,
+    name: String,
 }
 
 impl FileDialog {
@@ -22,7 +28,13 @@ impl FileDialog {
         self
     }
 
-    pub fn set_directory(self, _dir: impl AsRef<std::path::Path>) -> Self {
+    pub fn set_directory(self, _dir: impl AsRef<Path>) -> Self {
+        self
+    }
+
+    /// The name of a file to save.
+    pub fn set_file_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
         self
     }
 
@@ -61,4 +73,27 @@ impl FileDialog {
             _ => None,
         }
     }
+
+    /// Where to save a file: in the Download folder, by a name that's free there. Nothing
+    /// is asked, so this one may run on the UI thread: Android's own "save as" would give a
+    /// `content://` link, and the callers write to a path.
+    pub fn save_file(self) -> Option<PathBuf> {
+        let dir = Path::new(DOWNLOAD);
+        let _ = std::fs::create_dir_all(dir);
+        let path = free_path(dir, &self.name);
+        log::info!("saving to {}", path.display());
+        Some(path)
+    }
+}
+
+/// `name` in `dir`, or "name (2).ext" and on if that's taken.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(stem, ext)| (stem, format!(".{ext}")));
+    let mut path = dir.join(name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    path
 }
